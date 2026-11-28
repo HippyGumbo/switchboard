@@ -42,19 +42,43 @@ export function useEngineStatus(
     if (port === undefined || token === undefined) return
     const client = makeClient({ port, token })
     let closed = false
+    let retries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let unsubscribe = () => {}
     const show = (view: LiveView) => {
       if (!closed) setLive({ key, view })
     }
-    const unsubscribe = client.subscribe(
-      (e) => show({ kind: 'connected', health: e.health }),
-      () => show({ kind: 'reconnecting' })
-    )
-    client.getHealth().then(
-      (health) => show({ kind: 'connected', health }),
-      () => show({ kind: 'reconnecting' })
-    )
+    const connect = () => {
+      let failed = false
+      // Once an event or a failure is shown, this attempt's initial health result is stale.
+      let shown = false
+      const fail = () => {
+        if (closed || failed) return
+        failed = shown = true
+        unsubscribe()
+        show({ kind: 'reconnecting' })
+        timer = setTimeout(connect, Math.min(1_000 * 2 ** retries++, 30_000))
+      }
+      unsubscribe = client.subscribe((e) => {
+        shown = true
+        retries = 0
+        show({ kind: 'connected', health: e.health })
+      }, fail)
+      client.getHealth().then(
+        (health) => {
+          if (shown) return
+          retries = 0
+          show({ kind: 'connected', health })
+        },
+        () => {
+          if (!shown) fail()
+        }
+      )
+    }
+    connect()
     return () => {
       closed = true
+      clearTimeout(timer)
       unsubscribe()
     }
   }, [port, token, key, makeClient])

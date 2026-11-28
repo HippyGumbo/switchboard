@@ -7,7 +7,7 @@ import { startHttpApi, type HttpApi } from '@sb/http-api'
 import { systemClock, type Result } from '@sb/kernel'
 import { createOutbox, migrate, openDatabase, schemaVersion } from '@sb/sqlite'
 import { createCatchUp, type CatchUpJob } from './catch-up'
-import { createEventBus } from './event-bus'
+import { createEventBus, type EventHandler } from './event-bus'
 import { createWaker, waitForGitHub, type Waker } from './github-wait'
 import { createFileLogger } from './logger'
 import type { ParentChannel } from './parent-channel'
@@ -22,6 +22,8 @@ export interface EngineOptions {
   checkGitHub: () => Promise<Result<GitHubSession, GitHubCheckFailure>>
   waker?: Waker
   catchUpJobs?: CatchUpJob[]
+  /** Registered before the startup drain, so they receive events left over from the last run. */
+  subscribers?: EventHandler[]
 }
 
 export type StartResult =
@@ -53,6 +55,7 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   }
 
   const bus = createEventBus(createOutbox(db, systemClock), logger)
+  for (const subscriber of opts.subscribers ?? []) bus.subscribe(subscriber)
   bus.deliverPending().catch(logFailure('event delivery failed'))
 
   const waker = opts.waker ?? createWaker()

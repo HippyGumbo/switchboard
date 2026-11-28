@@ -59,4 +59,14 @@ describe('waitForGitHub', () => {
 
     expect(Date.now() - started).toBeLessThan(50)
   })
+
+  it('wake while not sleeping skips the next wait', async () => {
+    const waker = createWaker()
+    waker.wake()
+    const started = Date.now()
+
+    await waker.sleep(60_000)
+
+    expect(Date.now() - started).toBeLessThan(50)
+  })
 })

@@ -25,20 +25,28 @@ function fakeBridge(initial: ConnectionState) {
   return { bridge, push: (s: ConnectionState) => listener?.(s) }
 }
 
-function fakeClients() {
+function fakeClients(getHealth: () => Promise<Health> = () => Promise.resolve(health(1))) {
   type Made = {
     conn: { port: number; token: string }
     emit: (e: WireEvent) => void
     close: () => void
     unsubscribe: Mock<() => void>
+    subscribes: number
   }
   const made: Made[] = []
   const makeClient = (conn: { port: number; token: string }): ApiClient => {
-    const entry: Made = { conn, emit: () => {}, close: () => {}, unsubscribe: vi.fn() }
+    const entry: Made = {
+      conn,
+      emit: () => {},
+      close: () => {},
+      unsubscribe: vi.fn(),
+      subscribes: 0
+    }
     made.push(entry)
     return {
-      getHealth: () => Promise.resolve(health(1)),
+      getHealth,
       subscribe: (onEvent, onClose) => {
+        entry.subscribes++
         entry.emit = onEvent
         entry.close = () => onClose?.()
         return entry.unsubscribe
@@ -89,6 +97,47 @@ describe('useEngineStatus', () => {
     ])
     expect(made[0]!.unsubscribe).toHaveBeenCalled()
     expect(made[1]!.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('socket close with the same port and token retries and reconnects', async () => {
+    const { bridge } = fakeBridge(running(4000, 't1'))
+    const { made, makeClient } = fakeClients()
+    const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
+    await waitFor(() => expect(result.current.kind).toBe('connected'))
+
+    act(() => made[0]!.close())
+    expect(result.current).toEqual({ kind: 'reconnecting' })
+
+    await waitFor(() => expect(result.current.kind).toBe('connected'), { timeout: 3000 })
+    expect(made).toHaveLength(1)
+    expect(made[0]!.subscribes).toBe(2)
+  })
+
+  it('socket close after a health event still shows reconnecting', async () => {
+    const { bridge } = fakeBridge(running(4000, 't1'))
+    const { made, makeClient } = fakeClients()
+    const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
+    await waitFor(() => expect(result.current.kind).toBe('connected'))
+    act(() => made[0]!.emit({ type: 'engine.health', health: health(2) }))
+
+    act(() => made[0]!.close())
+
+    expect(result.current).toEqual({ kind: 'reconnecting' })
+  })
+
+  it('a late initial health response does not overwrite a newer event', async () => {
+    let resolveHealth: (h: Health) => void = () => {}
+    const { bridge } = fakeBridge(running(4000, 't1'))
+    const { made, makeClient } = fakeClients(
+      () => new Promise((resolve) => (resolveHealth = resolve))
+    )
+    const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
+    await waitFor(() => expect(made).toHaveLength(1))
+
+    act(() => made[0]!.emit({ type: 'engine.health', health: health(2) }))
+    await act(async () => resolveHealth(health(1)))
+
+    expect(result.current).toEqual({ kind: 'connected', health: health(2) })
   })
 
   it('waiting state maps to waiting', async () => {

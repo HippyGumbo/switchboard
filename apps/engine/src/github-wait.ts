@@ -7,16 +7,21 @@ export const RETRY_DELAYS_MS = [5_000, 10_000, 30_000] as const,
 export interface Waker {
   /** Resolves after `ms`, or earlier if `wake` is called while sleeping. */
   sleep(ms: number): Promise<void>
-  /** Ends the current sleep early; does nothing when no sleep is in progress. */
+  /** Ends the current sleep early, or makes the next sleep return at once if none is in progress. */
   wake(): void
 }
 
 /** Creates a waker backed by a timer that is cleared on wake. */
 export function createWaker(): Waker {
   let current: (() => void) | undefined
+  let pending = false
   return {
     sleep: (ms) =>
       new Promise((resolve) => {
+        if (pending) {
+          pending = false
+          return resolve()
+        }
         const timer = setTimeout(() => {
           current = undefined
           resolve()
@@ -27,7 +32,10 @@ export function createWaker(): Waker {
           resolve()
         }
       }),
-    wake: () => current?.()
+    wake: () => {
+      if (current) current()
+      else pending = true
+    }
   }
 }
 

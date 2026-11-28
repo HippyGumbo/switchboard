@@ -8,8 +8,8 @@ import {
   type GitHubCheckFailure,
   type GitHubSession
 } from '@sb/github-octokit'
-import { err, ok, type Result } from '@sb/kernel'
-import { migrationsFolder } from '@sb/sqlite'
+import { err, ok, systemClock, type Result } from '@sb/kernel'
+import { createOutbox, migrate, migrationsFolder, openDatabase, type StoredEvent } from '@sb/sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CatchUpJob } from './catch-up'
 import { startEngine, type EngineOptions, type RunningEngine } from './engine'
@@ -270,6 +270,23 @@ describe('engine', () => {
     await until(() => events!.events.length === 2)
 
     expect(runs).toBe(2)
+  })
+
+  it('delivers events left over from a previous run to subscribers passed at start', async () => {
+    const db = openDatabase(join(dataDir, 'switchboard.db'))
+    migrate(db, migrationsFolder)
+    createOutbox(db, systemClock).append({
+      type: 'test.leftover',
+      occurredAt: '2026-01-01T00:00:00.000Z',
+      payload: { n: 1 }
+    })
+    db.close()
+    const received: StoredEvent[] = []
+
+    await startOk({ subscribers: [(event) => void received.push(event)] })
+    await until(() => received.length === 1)
+
+    expect(received[0]).toMatchObject({ type: 'test.leftover', payload: { n: 1 } })
   })
 
   it('production main registers no catch-up jobs', () => {

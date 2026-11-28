@@ -12,11 +12,17 @@ export interface GitHubSession {
   readonly octokit: Octokit
 }
 
-/** Runs `gh` with the given args. Rejects with `{ code: 'ENOENT' }` if gh is missing. */
+/**
+ * Runs `gh` with the given args. Rejects with `{ code: 'ENOENT' }` if gh is missing, or with
+ * `{ killed: true }` if it times out.
+ */
 export type ExecGh = (args: string[]) => Promise<{ code: number; stdout: string }>
 
+const GH_TIMEOUT_MS = 10_000
+const GITHUB_TIMEOUT_MS = 15_000
+
 const execGh: ExecGh = (args) =>
-  promisify(execFile)('gh', args).then(
+  promisify(execFile)('gh', args, { timeout: GH_TIMEOUT_MS }).then(
     ({ stdout }) => ({ code: 0, stdout }),
     (error: { code?: unknown; stdout?: string }) => {
       if (typeof error.code === 'number') return { code: error.code, stdout: error.stdout ?? '' }
@@ -29,15 +35,16 @@ const execGh: ExecGh = (args) =>
  * viewer login.
  */
 export function createGitHubLoginCheck(
-  deps: { exec?: ExecGh; fetch?: typeof fetch } = {}
+  deps: { exec?: ExecGh; fetch?: typeof fetch; timeoutMs?: number } = {}
 ): () => Promise<Result<GitHubSession, GitHubCheckFailure>> {
   const exec = deps.exec ?? execGh
   return async () => {
     let gh
     try {
       gh = await exec(['auth', 'token'])
-    } catch {
-      return err('gh not installed')
+    } catch (error) {
+      // A hung gh (e.g. a keyring prompt) may recover, so keep waiting rather than fail.
+      return err((error as { killed?: unknown }).killed ? 'unreachable' : 'gh not installed')
     }
     const token = gh.stdout.trim()
     if (gh.code !== 0 || token === '') return err('gh not logged in')
@@ -45,7 +52,8 @@ export function createGitHubLoginCheck(
     const octokit = new Octokit({ auth: token, request: { fetch: deps.fetch } })
     try {
       const { viewer } = await octokit.graphql<{ viewer: { login: string } }>(
-        'query { viewer { login } }'
+        'query { viewer { login } }',
+        { request: { signal: AbortSignal.timeout(deps.timeoutMs ?? GITHUB_TIMEOUT_MS) } }
       )
       return ok({ login: viewer.login, octokit })
     } catch (error) {

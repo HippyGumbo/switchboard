@@ -58,6 +58,21 @@ describe('createGitHubLoginCheck', () => {
     expect(result).toEqual({ ok: false, error: 'unreachable' })
   })
 
+  it('gh timing out → unreachable', async () => {
+    const exec: ExecGh = () => Promise.reject(Object.assign(new Error('timeout'), { killed: true }))
+    const result = await createGitHubLoginCheck({ exec, fetch: viewer })()
+    expect(result).toEqual({ ok: false, error: 'unreachable' })
+  })
+
+  it('GitHub not answering within the timeout → unreachable', async () => {
+    const fetch = (_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+      )
+    const result = await createGitHubLoginCheck({ exec: loggedIn, fetch, timeoutMs: 20 })()
+    expect(result).toEqual({ ok: false, error: 'unreachable' })
+  })
+
   it('GitHub 503 → unreachable', async () => {
     const fetch = async () => json(503, { message: 'Service Unavailable' })
     const result = await createGitHubLoginCheck({ exec: loggedIn, fetch })()

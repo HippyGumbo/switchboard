@@ -62,8 +62,16 @@ describe('createAppController', () => {
     const t = setup()
     t.controller.init()
     expect(t.loginItem).toEqual([true])
+    expect(t.stored()).toEqual({ startAtLogin: true })
     expect(t.checked()).toBe(true)
     expect(t.calls).toContain('start')
+  })
+
+  it('later packaged launches leave the login item alone', () => {
+    const t = setup({ settings: { startAtLogin: true } })
+    t.controller.init()
+    expect(t.loginItem).toEqual([])
+    expect(t.checked()).toBe(true)
   })
 
   it('init in dev does not register', () => {
@@ -86,7 +94,7 @@ describe('createAppController', () => {
     const t = setup({ settings: { startAtLogin: false } })
     t.controller.init()
     t.controller.onMenu('start-at-login')
-    expect(t.loginItem).toEqual([false, true])
+    expect(t.loginItem).toEqual([true])
     expect(t.stored()).toEqual({ startAtLogin: true })
     expect(t.checked()).toBe(true)
   })

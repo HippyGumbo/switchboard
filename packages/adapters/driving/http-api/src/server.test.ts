@@ -1,4 +1,6 @@
 import { request } from 'node:http'
+import { connect } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HealthSchema, type Health, type WireEvent } from '@sb/api-contract'
 import type { Logger } from '@sb/kernel'
@@ -65,6 +67,23 @@ describe('startHttpApi', () => {
       headers: { Authorization: `Bearer ${token}` }
     })
     expect(res.status).toBe(200)
+  })
+
+  const lanAddress = Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i?.family === 'IPv4' && !i.internal)?.address
+
+  it.skipIf(!lanAddress)('refuses connections on a non-loopback address', async () => {
+    const api = await start()
+    const error = await new Promise<NodeJS.ErrnoException | undefined>((resolve) => {
+      const socket = connect({ host: lanAddress, port: api.port })
+      socket.on('connect', () => {
+        socket.destroy()
+        resolve(undefined)
+      })
+      socket.on('error', resolve)
+    })
+    expect(error?.code).toBe('ECONNREFUSED')
   })
 
   it('GET /health without token → 401', async () => {

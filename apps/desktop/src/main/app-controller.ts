@@ -28,8 +28,8 @@ export interface AppController {
 
 /**
  * App lifecycle without Electron: keeps the tray in step with the engine state, hides the window
- * on close instead of quitting, owns the start-at-login setting (registered only when packaged)
- * and stops the supervisor before exiting.
+ * on close instead of quitting, owns the start-at-login setting (registered on the first packaged
+ * run and on toggle) and stops the supervisor before exiting.
  */
 export function createAppController(deps: ControllerDeps): AppController {
   let startAtLogin = false
@@ -56,8 +56,13 @@ export function createAppController(deps: ControllerDeps): AppController {
 
   return {
     init: () => {
-      startAtLogin = effectiveStartAtLogin(deps.settings.read(), deps.isPackaged)
-      if (deps.isPackaged) deps.loginItem.set(startAtLogin)
+      const settings = deps.settings.read()
+      startAtLogin = effectiveStartAtLogin(settings, deps.isPackaged)
+      // Register only on the first packaged run, so a later opt-out in the OS is not undone.
+      if (deps.isPackaged && settings.startAtLogin === undefined) {
+        deps.loginItem.set(startAtLogin)
+        deps.settings.write({ ...settings, startAtLogin })
+      }
       render(deps.supervisor.state)
       if (!deps.launchedAtLogin) deps.window.show()
       deps.supervisor.start()
