@@ -262,6 +262,16 @@ importers:
         specifier: ^8.4.0
         version: 8.4.0(@types/node@24.19.4)
 
+  packages/api-contract:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@sb/config':
+        specifier: workspace:*
+        version: link:../config
+
   packages/config:
     devDependencies:
       '@types/node':
