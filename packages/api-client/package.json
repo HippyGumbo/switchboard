@@ -1,0 +1,23 @@
+{
+  "name": "@sb/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@sb/http-api": "workspace:*",
+    "@sb/kernel": "workspace:*",
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@sb/api-contract": "workspace:*"
+  }
+}
