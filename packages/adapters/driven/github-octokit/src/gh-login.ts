@@ -49,7 +49,18 @@ export function createGitHubLoginCheck(
       )
       return ok({ login: viewer.login, octokit })
     } catch (error) {
-      return err((error as { status?: unknown }).status === 401 ? 'token rejected' : 'unreachable')
+      const { status, response } = error as {
+        status?: unknown
+        response?: { headers?: Record<string, string | undefined> }
+      }
+      // A 403 without rate-limit headers means GitHub refuses this token (SSO, revoked access);
+      // a rate-limited 403 is transient, so keep waiting.
+      const rateLimited =
+        response?.headers?.['x-ratelimit-remaining'] === '0' ||
+        response?.headers?.['retry-after'] !== undefined
+      return err(
+        status === 401 || (status === 403 && !rateLimited) ? 'token rejected' : 'unreachable'
+      )
     }
   }
 }

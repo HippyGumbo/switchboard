@@ -12,6 +12,8 @@ function env(name: string): string {
 
 /** Entry point of the bundled engine process forked by Electron main. */
 async function main(): Promise<void> {
+  // Under a plain fork (dev), exit when main goes away instead of outliving it with the DB open.
+  process.on('disconnect', () => process.exit(0))
   const channel = createParentChannel()
   const result = await startEngine({
     dataDir: env('SB_DATA_DIR'),

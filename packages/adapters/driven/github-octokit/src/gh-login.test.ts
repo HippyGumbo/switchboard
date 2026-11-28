@@ -36,6 +36,22 @@ describe('createGitHubLoginCheck', () => {
     expect(result).toEqual({ ok: false, error: 'token rejected' })
   })
 
+  it('GitHub 403 (e.g. SSO) → token rejected', async () => {
+    const fetch = async () => json(403, { message: 'Resource protected by organization SAML' })
+    const result = await createGitHubLoginCheck({ exec: loggedIn, fetch })()
+    expect(result).toEqual({ ok: false, error: 'token rejected' })
+  })
+
+  it('GitHub 403 rate limit → unreachable', async () => {
+    const fetch = async () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json', 'x-ratelimit-remaining': '0' }
+      })
+    const result = await createGitHubLoginCheck({ exec: loggedIn, fetch })()
+    expect(result).toEqual({ ok: false, error: 'unreachable' })
+  })
+
   it('network error → unreachable', async () => {
     const fetch = () => Promise.reject(new TypeError('fetch failed'))
     const result = await createGitHubLoginCheck({ exec: loggedIn, fetch })()
