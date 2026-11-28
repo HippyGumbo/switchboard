@@ -60,4 +60,17 @@ describe('architecture rules', () => {
   it('allowed: renderer importing api-client has no violations', async () => {
     expect(await violations('renderer-imports-api-client')).toEqual([])
   })
+
+  it('resolves every @sb/* import in the workspace, so the path rules apply to them', async () => {
+    const { output } = await cruise(['apps', 'packages'], {
+      ...config.options,
+      baseDir: join(import.meta.dirname, '../../..'),
+      exclude: { path: '^(apps|packages)/.*/(fixtures|dist|out)/' }
+    })
+    const unresolved = (output as ICruiseResult).modules
+      .flatMap((m) => m.dependencies)
+      .filter((d) => d.module.startsWith('@sb/') && d.couldNotResolve)
+      .map((d) => d.module)
+    expect(unresolved).toEqual([])
+  })
 })

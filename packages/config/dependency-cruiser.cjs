@@ -78,6 +78,12 @@ module.exports = {
   ],
   options: {
     tsPreCompilationDeps: true,
-    doNotFollow: { path: 'node_modules' }
+    doNotFollow: { path: 'node_modules' },
+    // Workspace packages export `./src/index.ts` through `exports`; without these, `@sb/*` imports
+    // don't resolve and the path rules never see them.
+    enhancedResolveOptions: {
+      exportsFields: ['exports'],
+      conditionNames: ['import', 'default']
+    }
   }
 }
