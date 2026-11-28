@@ -94,7 +94,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const ws of sockets.splice(0)) ws.close()
   await Promise.all(engines.splice(0).map((engine) => engine.stop()))
-  rmSync(dataDir, { recursive: true, force: true })
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 })
 })
 
 async function start(overrides: Partial<EngineOptions> = {}) {
@@ -208,15 +208,20 @@ describe('engine', () => {
 
   it('gh token never leaves the engine', async () => {
     const secret = 'gho_SECRET123'
+    const authorizations: (string | null)[] = []
     const checkGitHub = createGitHubLoginCheck({
       exec: async () => ({ code: 0, stdout: `${secret}\n` }),
-      fetch: async () =>
-        new Response(JSON.stringify({ data: { viewer: { login: 'octocat' } } }), {
+      fetch: async (_url: string | URL | Request, init?: RequestInit) => {
+        authorizations.push(new Headers(init?.headers).get('authorization'))
+        return new Response(JSON.stringify({ data: { viewer: { login: 'octocat' } } }), {
           headers: { 'content-type': 'application/json' }
         })
+      }
     })
     await startOk({ checkGitHub })
     const health = await getHealth()
+
+    expect(authorizations).toEqual([`token ${secret}`])
 
     const files = readdirSync(dataDir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { serve } from '@hono/node-server'
@@ -19,6 +20,14 @@ export interface HttpApi {
   close(): Promise<void>
 }
 
+/** Compares a presented credential with the expected one in constant time. */
+function matches(value: string | undefined, expected: string): boolean {
+  if (value === undefined) return false
+  const a = Buffer.from(value)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 /**
  * Starts the engine's localhost API on 127.0.0.1 with an OS-chosen port. Every request except a
  * CORS preflight needs the bearer token (or `?token=` on the events socket) and a loopback Host.
@@ -36,7 +45,7 @@ export async function startHttpApi(opts: {
   app.use(async (c, next) => {
     const bearer = c.req.header('Authorization')
     const query = c.req.path === EVENTS_PATH ? c.req.query('token') : undefined
-    if (bearer !== `Bearer ${opts.token}` && query !== opts.token)
+    if (!matches(bearer, `Bearer ${opts.token}`) && !matches(query, opts.token))
       return c.text('Unauthorized', 401)
     const host = c.req.header('Host')
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)

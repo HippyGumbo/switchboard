@@ -32,7 +32,7 @@ describe('outbox', () => {
 
   afterEach(() => {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   })
 
   it('rolled-back event is never pending', () => {

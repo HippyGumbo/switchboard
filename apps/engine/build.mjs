@@ -1,13 +1,16 @@
 import { cpSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { argv } from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
 import * as esbuild from 'esbuild'
 
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url))
+const outdirIndex = argv.indexOf('--outdir')
+const outdir = outdirIndex === -1 ? path('dist') : resolve(argv[outdirIndex + 1])
 
 const options = {
   entryPoints: [path('src/main.ts')],
-  outfile: path('dist/main.cjs'),
+  outfile: join(outdir, 'main.cjs'),
   bundle: true,
   platform: 'node',
   format: 'cjs',
@@ -17,7 +20,7 @@ const options = {
   banner: { js: "const importMetaUrl = require('node:url').pathToFileURL(__filename).href" }
 }
 
-cpSync(path('../../packages/adapters/driven/sqlite/drizzle'), path('dist/migrations'), {
+cpSync(path('../../packages/adapters/driven/sqlite/drizzle'), join(outdir, 'migrations'), {
   recursive: true
 })
 

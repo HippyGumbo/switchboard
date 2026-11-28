@@ -35,7 +35,7 @@ describe('event bus', () => {
 
   afterEach(() => {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   })
 
   it('delivers events in commit order', async () => {
@@ -88,6 +88,10 @@ describe('event bus', () => {
 
     expect(received).toEqual(['A', 'B'])
     expect(logger.error).toHaveBeenCalledTimes(1)
+    expect(logger.error).toHaveBeenCalledWith(
+      'event handler failed',
+      expect.objectContaining({ error: expect.stringContaining('event-bus.test.ts') })
+    )
     expect(outbox.pending()).toEqual([])
   })
 

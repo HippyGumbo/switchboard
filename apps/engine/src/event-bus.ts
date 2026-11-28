@@ -24,7 +24,7 @@ export function createEventBus(outbox: Outbox, logger: Logger): EventBus {
           logger.error('event handler failed', {
             seq: event.seq,
             type: event.type,
-            error: String(error)
+            error: error instanceof Error ? (error.stack ?? error.message) : String(error)
           })
         }
       }

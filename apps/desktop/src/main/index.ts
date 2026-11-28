@@ -69,8 +69,10 @@ function start(): void {
   const controller: AppController = createAppController({
     window: {
       show: () => {
-        if (ready) win.show()
-        else showWhenReady = true
+        if (ready) {
+          if (win.isMinimized()) win.restore()
+          win.show()
+        } else showWhenReady = true
       },
       hide: () => win.hide(),
       focus: () => win.focus()
