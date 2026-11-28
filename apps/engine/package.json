@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@sb/api-contract": "workspace:*",
+    "@sb/github-octokit": "workspace:*",
     "@sb/kernel": "workspace:*",
     "@sb/sqlite": "workspace:*"
   },

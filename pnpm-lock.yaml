@@ -267,6 +267,9 @@ importers:
       '@sb/api-contract':
         specifier: workspace:*
         version: link:../../packages/api-contract
+      '@sb/github-octokit':
+        specifier: workspace:*
+        version: link:../../packages/adapters/driven/github-octokit
       '@sb/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
