@@ -1,0 +1,14 @@
+appId: dev.switchboard.app
+productName: Switchboard
+extraMetadata:
+  productName: Switchboard
+directories:
+  output: dist
+files:
+  - out/**
+  - from: ../engine/dist
+    to: engine
+  - resources/**
+asarUnpack:
+  - '**/node_modules/better-sqlite3/**'
+npmRebuild: true

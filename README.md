@@ -18,14 +18,15 @@ pnpm dev       # run the desktop app with hot reload
 
 ## Scripts
 
-| Command                           | What it does                              |
-| --------------------------------- | ----------------------------------------- |
-| `pnpm dev`                        | Run the desktop app in dev mode           |
-| `pnpm --filter @sb/desktop start` | Build and run the production output       |
-| `pnpm build`                      | Build every package (Turborepo)           |
-| `pnpm typecheck`                  | Type-check every package                  |
-| `pnpm lint`                       | ESLint across the repo                    |
-| `pnpm format` / `format:check`    | Prettier: write, or check without writing |
+| Command                             | What it does                                      |
+| ----------------------------------- | ------------------------------------------------- |
+| `pnpm dev`                          | Run the desktop app in dev mode                   |
+| `pnpm --filter @sb/desktop start`   | Build and run the production output               |
+| `pnpm --filter @sb/desktop package` | Package the app unpacked into `apps/desktop/dist` |
+| `pnpm build`                        | Build every package (Turborepo)                   |
+| `pnpm typecheck`                    | Type-check every package                          |
+| `pnpm lint`                         | ESLint across the repo                            |
+| `pnpm format` / `format:check`      | Prettier: write, or check without writing         |
 
 A Husky pre-commit hook runs `pnpm lint && pnpm format:check`.
 

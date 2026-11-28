@@ -6,3 +6,4 @@ packages:
   - packages/adapters/driven/*
 allowBuilds:
   esbuild: true
+  electron-winstaller: false
