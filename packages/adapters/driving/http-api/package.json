@@ -1,0 +1,25 @@
+{
+  "name": "@sb/http-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@hono/node-ws": "^1.3.2",
+    "@sb/api-contract": "workspace:*",
+    "@sb/kernel": "workspace:*",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.2"
+  }
+}
