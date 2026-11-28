@@ -41,4 +41,12 @@ describe('StatusView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry now' }))
     expect(onRetry).toHaveBeenCalledOnce()
   })
+
+  it.each([
+    ['starting', 'Starting engine…'],
+    ['reconnecting', 'Reconnecting…']
+  ] as const)('%s shows "%s"', (kind, text) => {
+    render(<StatusView view={{ kind }} onRetry={() => {}} />)
+    screen.getByText(text)
+  })
 })

@@ -1,7 +1,7 @@
 # SB-1.1 Electron app shell and engine — Spec
 
 - **Status:** Approved
-- **Version:** 2
+- **Version:** 3
 - **Updated:** 2026-11-28
 - **Sources:**
   - [Switchboard: Project Design](https://claude.ai/artifact/3PLRU7pSFm4igfdVx8rUHb) — E1, SB-1.1; Architecture; Front ends
@@ -109,6 +109,7 @@ Scenario: AC-004.1 Database lives in app data
   When the engine starts
   Then it creates the database file under Electron's app.getPath('userData') folder
   And it creates nothing inside the repo
+  And on Windows that folder is %APPDATA%/Switchboard when packaged and %APPDATA%/@sb/desktop in pnpm dev, so the two keep separate databases
 
 Scenario: AC-004.2 Pending migrations apply before the API serves
   Given a database with pending migrations
@@ -202,7 +203,7 @@ Scenario Outline: AC-006.2 Login failure stops the engine
     | condition                                | reason           |
     | gh is not installed                      | gh not installed |
     | gh is installed but not logged in        | gh not logged in |
-    | gh returns a token that GitHub rejects   | token rejected   |
+    | gh returns a token that GitHub rejects with 401, or with 403 and no rate-limit headers | token rejected |
 
 # removed v2: merged into the AC-006.2 Scenario Outline (gh not logged in)
 @removed
@@ -235,6 +236,18 @@ Scenario: AC-006.8 Retry now and wake skip the wait
   Given the engine is waiting for GitHub
   When the user chooses Retry now, or the machine wakes from sleep
   Then the engine retries the check immediately
+  And a Retry now or wake that arrives while a check is in progress makes the next retry immediate
+
+Scenario Outline: AC-006.9 Timeouts and rate limits count as unreachable
+  Given <condition>
+  When the engine runs the login check
+  Then it treats GitHub as unreachable and waits as in AC-006.6
+
+  Examples:
+    | condition                                          |
+    | gh auth token does not finish within 10 s          |
+    | the GitHub viewer query does not answer within 15 s |
+    | GitHub answers 403 with rate-limit headers         |
 ```
 
 ### R-007: Localhost API transport and security
@@ -269,6 +282,25 @@ Scenario: AC-007.5 Shapes are defined in the contract package
   Given any API route or wire event
   When its request, response or payload shape is looked up
   Then it is defined as a zod schema in @sb/api-contract
+
+Scenario: AC-007.6 Stale endpoint file is removed
+  Given an endpoint file left by a previous launch
+  When the engine starts
+  Then it removes the file before the GitHub login check
+  And the engine removes its own endpoint file when it stops
+
+Scenario: AC-007.7 CORS preflight needs no token
+  Given a running engine
+  When a CORS preflight OPTIONS request arrives without a token
+  Then the engine responds 204 with Access-Control-Allow-Origin: *
+  And every other request still needs the token (AC-007.3)
+
+Scenario: AC-007.8 Token transport
+  Given a client with the token
+  When it calls the API
+  Then it sends the token as Authorization: Bearer <token>
+  But the /events WebSocket upgrade also accepts ?token=<token>, because browsers cannot set headers on a WebSocket
+  And no other route accepts ?token=
 ```
 
 ### R-008: Health endpoint
@@ -284,6 +316,7 @@ Scenario: AC-008.1 Health reports version, database and login
   Then it gets 200 with the app version
   And the database status including the current schema version
   And the GitHub login name
+  And lastCatchUpAt, the time the last catch-up run finished, or null before the first
 ```
 
 ### R-009: Event stream
@@ -445,11 +478,18 @@ Scenario: AC-013.5 Launch at login starts hidden
   Given the app is registered as a login item
   When the OS launches it at login
   Then it starts in the tray with the window hidden
+  And on Windows the login item passes --hidden to mark a launch at login
 
 Scenario: AC-013.6 Manual launch shows the window
   Given the app is not running
   When the user launches it manually
   Then the window shows
+
+Scenario: AC-013.7 Later launches leave the login item alone
+  Given a packaged build that has run before
+  When it starts
+  Then it does not change the login item registration
+  And an opt-out made in the OS's startup settings stays in effect
 ```
 
 ### R-014: Single instance
@@ -543,6 +583,18 @@ Scenario: AC-016.7 Window shows the waiting state
   Given the engine is waiting for GitHub
   When the window is open
   Then it shows "Waiting for GitHub" and a Retry now button that does the same as the tray's Retry now
+
+Scenario: AC-016.8 Window shows the starting state
+  Given main is starting the engine, or the window has not yet received the engine's health
+  When the window is open
+  Then it shows "Starting engine…"
+
+Scenario: AC-016.9 Window reconnects to the same engine
+  Given the window is connected to a running engine
+  When the event stream closes or a health request fails while main still reports the same port and token
+  Then the window shows "Reconnecting…"
+  And it retries after 1 s, doubling each time up to 30 s, until it reconnects or main reports a new engine
+  And a health response that arrives after a newer event does not replace it
 ```
 
 ## Global constraints
@@ -553,7 +605,8 @@ Scenario: AC-016.7 Window shows the waiting state
 - Engine runtime: Electron `utilityProcess` in the packaged app; plain Node in `pnpm dev` and tests.
 - Renderer stays sandboxed with context isolation.
 - Platforms: Windows and macOS through cross-platform Electron APIs (`app.getPath`, `app.setLoginItemSettings`, `powerMonitor`). Verified on Windows 11.
-- User data (database, token file, logs) lives under the app-data folder, never in the repo.
+- User data (database, token file, logs, `settings.json` holding `{ startAtLogin }`) lives under the app-data folder, never in the repo.
+- The engine logs JSON lines to `<userData>/logs/engine.log`, without rotation.
 - Done means `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build` and `pnpm test` all pass.
 
 ## Open questions
@@ -576,3 +629,5 @@ Scenario: AC-016.7 Window shows the waiting state
 - 2026-11-28 (v2): The engine runs as a plain Node child process in `pnpm dev` and tests, and as a `utilityProcess` only in the packaged app. better-sqlite3 is rebuilt for Electron at packaging time, not on install. One installed better-sqlite3 binary cannot serve both Electron's Node in dev and plain Node in tests, and this matches the architecture's "plain Node in dev and tests". Changed R-010, AC-010.1 and AC-004.7; added AC-010.4 and AC-004.8. (source: planning, interview)
 - 2026-11-28 (v2): When GitHub is unreachable during the startup login check, the engine waits and retries after 5 s, 10 s and 30 s, then every 60 s without limit. It shows "Waiting for GitHub" with Retry now, and wake retries immediately. This is never a crash or an error, because a laptop is often offline at login. Added AC-006.6, AC-006.7, AC-006.8 and AC-016.7; changed AC-012.2 and AC-012.6. (source: planning, interview)
 - 2026-11-28 (v2): Acceptance criteria moved to fenced `gherkin` Scenario blocks, per the spec skill's format. AC-006.2 to AC-006.4 merged into the AC-006.2 Scenario Outline; IDs AC-006.3 and AC-006.4 are retired, not reused. (source: skill format)
+- 2026-11-28 (v3): Spec catches up with behavior found by drift and validation. Changed AC-004.1 (separate dev and packaged app-data folders), AC-006.2 (a 403 without rate-limit headers is a rejected token), AC-006.8 (a wake during a check is not lost), AC-008.1 (`lastCatchUpAt`) and AC-013.5 (`--hidden`). Added AC-006.9 (timeouts and rate-limited 403 count as unreachable), AC-007.6 (stale endpoint file removed at start and on stop), AC-007.7 (CORS preflight), AC-007.8 (token transport), AC-013.7 (register the login item only on first run and on toggle, so an OS opt-out sticks), AC-016.8 and AC-016.9 (Starting and Reconnecting window states). Added `settings.json` and the engine log to the global constraints. (source: drift, validation, user)
+- 2026-11-28 (v3): Accepted as built, with no spec change: the engine gets `SB_DATA_DIR` and `SB_APP_VERSION` and inherits main's environment; a gh-auth failure exits with code 78, with a 1 s forced-exit fallback; IPC message names, and main ignoring `waiting-for-github.nextRetryInMs`; the utilityProcess `serviceName` "Switchboard Engine"; the dev engine's `stdio: 'inherit'`; the renderer CSP `connect-src http://127.0.0.1:* ws://127.0.0.1:*`; and any `gh` failure other than a timeout reporting "gh not installed". (source: drift, user)
