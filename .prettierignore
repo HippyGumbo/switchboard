@@ -3,3 +3,4 @@ out/
 dist/
 .turbo/
 .superpowers/
+packages/adapters/driven/sqlite/drizzle/meta/
