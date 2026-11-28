@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - packages/*
+  - packages/contexts/*
+  - packages/adapters/driving/*
+  - packages/adapters/driven/*
