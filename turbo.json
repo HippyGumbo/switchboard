@@ -4,6 +4,6 @@
     "build": { "dependsOn": ["^build"], "outputs": ["out/**", "dist/**"] },
     "typecheck": { "dependsOn": ["^build"] },
     "test": {},
-    "dev": { "cache": false, "persistent": true }
+    "dev": { "dependsOn": ["^build"], "cache": false, "persistent": true }
   }
 }
