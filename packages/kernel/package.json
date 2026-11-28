@@ -1,0 +1,17 @@
+{
+  "name": "@sb/kernel",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@types/node": "^24.19.4"
+  }
+}
