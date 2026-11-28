@@ -1,0 +1,20 @@
+{
+  "name": "@sb/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sb/api-contract": "workspace:*",
+    "@sb/kernel": "workspace:*",
+    "@sb/sqlite": "workspace:*"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.2"
+  }
+}
