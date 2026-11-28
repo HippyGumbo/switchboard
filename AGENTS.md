@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project
 
-Switchboard is a TypeScript pnpm + Turborepo monorepo for a local-only Electron app. The design lives in [Switchboard: High-Level Architecture](https://claude.ai/artifact/WSKQsgSCHqZLwegiJWp3Vk); read it before structural changes. Most folders are placeholders (`.gitkeep`) for packages the design plans; only `apps/desktop` and `packages/config` hold code today.
+Switchboard is a TypeScript pnpm + Turborepo monorepo for a local-only Electron app. The design lives in [docs/architecture.md](docs/architecture.md); read it before structural changes. Most folders are placeholders (`.gitkeep`) for packages the design plans; only `apps/desktop` and `packages/config` hold code today.
 
 ## Commands
 
@@ -37,3 +37,10 @@ These come from the design and will be enforced by dependency-cruiser:
 - TypeScript is pinned to `~6.0` because typescript-eslint does not support TypeScript 7 yet.
 - Electron 45 does not download its binary on install; `apps/desktop` runs `install-electron` in `postinstall` for that. Keep it.
 - The renderer runs sandboxed with context isolation; expose anything it needs through the preload.
+
+## Documentation
+
+- `docs/architecture.md` is the source of truth for the design; `docs/adr/` records decisions; `docs/glossary.md` defines domain terms.
+- Every package with a `package.json` has a `README.md` (purpose, boundaries, invariants, ADR links; template in `docs/package-readme-template.md`) and a `CLAUDE.md` containing only `@./README.md`, so agents load it when working there. Put module knowledge in the README, not the stub.
+- Update the README, ADRs and glossary in the same change that alters a boundary, invariant or term.
+- Gemini CLI reads `CLAUDE.md` through `.gemini/settings.json`; keep agent instructions in `AGENTS.md`.

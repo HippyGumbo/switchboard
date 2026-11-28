@@ -1,0 +1,11 @@
+# Glossary
+
+The ubiquitous language of Switchboard. Type names in code match these terms. Add a term here before it appears in code. Definitions come from the Project Design and [architecture](architecture.md).
+
+| Term        | Definition                                                                                                                                                                                                                                                                     | Context       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| WorkItem    | The unit of work, and the hub. A feature WorkItem is your own Jira story or task on a feature branch, with its stack of PRs. A review WorkItem is a teammate's PR you were asked to review. Each WorkItem has exactly one Workspace.                                           | Work Tracking |
+| ReviewRound | One pass by you on a PR: round number, last reviewed SHA, head SHA, state and submitted review ID. It holds its Findings and DraftComments, and refuses `submit` if the head SHA moved, a draft is unapproved or a finding is undecided.                                       | Review        |
+| Finding     | One issue an agent raised, pinned to a file position and head SHA. It has a stable ID, so your decision on it survives update runs. Status is open, persists, resolved or stale.                                                                                               | Review        |
+| Disposition | Your chosen response to a review thread on your own PR: change, reply only, push back, follow-up ticket or clarify. A draft reply is generated from it.                                                                                                                        | Review        |
+| Workspace   | The git worktree for one WorkItem, with a lifecycle (allocated, in use, idle, reclaimed). Idle review Workspaces are reused for the next review. Not a GitHub Codespace. "Worktree" is the git-level term, used by the `GitWorktrees` port; "Workspace" is the domain concept. | Workspace     |

@@ -18,14 +18,15 @@ pnpm dev       # run the desktop app with hot reload
 
 ## Scripts
 
-| Command                           | What it does                              |
-| --------------------------------- | ----------------------------------------- |
-| `pnpm dev`                        | Run the desktop app in dev mode           |
-| `pnpm --filter @sb/desktop start` | Build and run the production output       |
-| `pnpm build`                      | Build every package (Turborepo)           |
-| `pnpm typecheck`                  | Type-check every package                  |
-| `pnpm lint`                       | ESLint across the repo                    |
-| `pnpm format` / `format:check`    | Prettier: write, or check without writing |
+| Command                             | What it does                                      |
+| ----------------------------------- | ------------------------------------------------- |
+| `pnpm dev`                          | Run the desktop app in dev mode                   |
+| `pnpm --filter @sb/desktop start`   | Build and run the production output               |
+| `pnpm --filter @sb/desktop package` | Package the app unpacked into `apps/desktop/dist` |
+| `pnpm build`                        | Build every package (Turborepo)                   |
+| `pnpm typecheck`                    | Type-check every package                          |
+| `pnpm lint`                         | ESLint across the repo                            |
+| `pnpm format` / `format:check`      | Prettier: write, or check without writing         |
 
 A Husky pre-commit hook runs `pnpm lint && pnpm format:check`.
 
@@ -52,7 +53,7 @@ e2e/            Playwright end-to-end tests (planned)
 
 ## Architecture
 
-See [Switchboard: High-Level Architecture](https://claude.ai/artifact/WSKQsgSCHqZLwegiJWp3Vk). In short, the engine follows ports and adapters around a domain-driven core: domain code imports no framework, SDK or database, and every external system sits behind a port.
+See [docs/architecture.md](docs/architecture.md). In short, the engine follows ports and adapters around a domain-driven core: domain code imports no framework, SDK or database, and every external system sits behind a port.
 
 ## License
 

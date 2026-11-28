@@ -10,13 +10,15 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "lint": "eslint .",
+    "test": "turbo run test",
+    "lint": "eslint . && depcruise apps packages --config packages/config/dependency-cruiser.cjs --exclude \"^(apps|packages)/.*/(fixtures|dist|out)/\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "dependency-cruiser": "^18.9.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -26,6 +28,7 @@
     "prettier": "^3.10.1",
     "turbo": "^2.11.13",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   }
 }

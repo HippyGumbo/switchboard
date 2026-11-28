@@ -1,0 +1,35 @@
+import { join } from 'node:path'
+import { createGitHubLoginCheck } from '@sb/github-octokit'
+import { EXIT_GH_AUTH, startEngine } from './engine'
+import { createParentChannel } from './parent-channel'
+
+/** Reads a required environment variable. */
+function env(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`${name} is not set`)
+  return value
+}
+
+/** Entry point of the bundled engine process forked by Electron main. */
+async function main(): Promise<void> {
+  // Under a plain fork (dev), exit when main goes away instead of outliving it with the DB open.
+  process.on('disconnect', () => process.exit(0))
+  const channel = createParentChannel()
+  const result = await startEngine({
+    dataDir: env('SB_DATA_DIR'),
+    version: env('SB_APP_VERSION'),
+    migrationsFolder: join(__dirname, 'migrations'),
+    channel,
+    checkGitHub: createGitHubLoginCheck()
+  })
+  if (!result.ok) {
+    channel.close()
+    process.exitCode = EXIT_GH_AUTH
+    setTimeout(() => process.exit(EXIT_GH_AUTH), 1_000).unref()
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error)
+  process.exit(1)
+})

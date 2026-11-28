@@ -1,0 +1,22 @@
+{
+  "name": "@sb/github-octokit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@octokit/core": "^7.0.8",
+    "@sb/kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.2"
+  }
+}

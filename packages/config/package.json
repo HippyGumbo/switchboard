@@ -4,5 +4,15 @@
   "private": true,
   "files": [
     "tsconfig.base.json"
-  ]
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "dependency-cruiser": "^18.9.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
 }

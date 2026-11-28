@@ -4,3 +4,6 @@ packages:
   - packages/contexts/*
   - packages/adapters/driving/*
   - packages/adapters/driven/*
+allowBuilds:
+  esbuild: true
+  electron-winstaller: false
