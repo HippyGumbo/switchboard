@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -204,6 +212,24 @@ describe('engine', () => {
     channel = fakeChannel()
     await startOk()
     expect(JSON.parse(readFileSync(file, 'utf8')).token).not.toBe(written.token)
+  })
+
+  it('removes engine.json from a previous run before waiting for GitHub', async () => {
+    const file = join(dataDir, 'engine.json')
+    writeFileSync(file, JSON.stringify({ port: 1, token: 'stale' }))
+
+    await start({ checkGitHub: checkSequence(err('token rejected')) })
+
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('stop removes engine.json', async () => {
+    const engine = await startOk()
+    engines.splice(0)
+
+    await engine.stop()
+
+    expect(existsSync(join(dataDir, 'engine.json'))).toBe(false)
   })
 
   it('gh token never leaves the engine', async () => {

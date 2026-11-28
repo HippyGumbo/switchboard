@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GhAuthFailureReason, Health } from '@sb/api-contract'
 import type { GitHubCheckFailure, GitHubSession } from '@sb/github-octokit'
@@ -44,6 +44,10 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const logger = createFileLogger(join(opts.dataDir, 'logs', 'engine.log'))
   const logFailure = (msg: string) => (error: unknown) =>
     logger.error(msg, { error: error instanceof Error ? (error.stack ?? error.message) : error })
+
+  // A previous run's port and token are stale, even if that run crashed before removing them.
+  const connectionFile = join(opts.dataDir, 'engine.json')
+  rmSync(connectionFile, { force: true })
 
   const db = openDatabase(join(opts.dataDir, 'switchboard.db'))
   try {
@@ -102,7 +106,7 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const token = randomBytes(32).toString('hex')
   const server = await startHttpApi({ token, getHealth: health, logger })
   api = server
-  writeFileSync(join(opts.dataDir, 'engine.json'), JSON.stringify({ port: server.port, token }), {
+  writeFileSync(connectionFile, JSON.stringify({ port: server.port, token }), {
     mode: 0o600
   })
   opts.channel.send({ type: 'ready', port: server.port, token, login })
@@ -115,6 +119,7 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
       stop: async () => {
         await catchingUp
         await server.close()
+        rmSync(connectionFile, { force: true })
         db.close()
       }
     }
