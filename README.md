@@ -53,7 +53,7 @@ e2e/            Playwright end-to-end tests (planned)
 
 ## Architecture
 
-See [Switchboard: High-Level Architecture](https://claude.ai/artifact/WSKQsgSCHqZLwegiJWp3Vk). In short, the engine follows ports and adapters around a domain-driven core: domain code imports no framework, SDK or database, and every external system sits behind a port.
+See [docs/architecture.md](docs/architecture.md). In short, the engine follows ports and adapters around a domain-driven core: domain code imports no framework, SDK or database, and every external system sits behind a port.
 
 ## License
 
