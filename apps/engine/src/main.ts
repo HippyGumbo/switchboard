@@ -12,14 +12,19 @@ function env(name: string): string {
 
 /** Entry point of the bundled engine process forked by Electron main. */
 async function main(): Promise<void> {
+  const channel = createParentChannel()
   const result = await startEngine({
     dataDir: env('SB_DATA_DIR'),
     version: env('SB_APP_VERSION'),
     migrationsFolder: join(__dirname, 'migrations'),
-    channel: createParentChannel(),
+    channel,
     checkGitHub: createGitHubLoginCheck()
   })
-  if (!result.ok) process.exit(EXIT_GH_AUTH)
+  if (!result.ok) {
+    channel.close()
+    process.exitCode = EXIT_GH_AUTH
+    setTimeout(() => process.exit(EXIT_GH_AUTH), 1_000).unref()
+  }
 }
 
 main().catch((error: unknown) => {

@@ -44,6 +44,7 @@ function fakeChannel(): FakeChannel {
     onMessage: (cb) => {
       handlers.push(cb)
     },
+    close: () => {},
     emit: (msg) => {
       for (const handler of handlers) handler(msg)
     },
