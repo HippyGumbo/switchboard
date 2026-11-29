@@ -104,6 +104,21 @@ describe('createGitHubPoller', () => {
     await poller.stop()
   })
 
+  it('stop ends a rate-limit wait without running another sync', async () => {
+    const sync = vi.fn(async (): Promise<SyncOutcome> => ({
+      ok: false,
+      failure: { reason: 'rate limited', retryAt: new Date(Date.now() + 300_000).toISOString() }
+    }))
+    const poller = createGitHubPoller({ sync, clock, logger })
+    await poller.syncNow()
+    const requested = poller.syncNow()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await poller.stop()
+    await requested
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(sync).toHaveBeenCalledTimes(1)
+  })
+
   it('stop clears the timer and waits for the running sync', async () => {
     const starts: number[] = []
     const poller = createGitHubPoller({ sync: slowSync(5_000, starts), clock, logger })

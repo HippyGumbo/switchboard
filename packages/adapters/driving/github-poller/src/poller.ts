@@ -26,6 +26,7 @@ export function createGitHubPoller(opts: {
   let running: Promise<void> | undefined
   let followUp: Promise<void> | undefined
   let notBefore = 0
+  let cancelWait: (() => void) | undefined
   let stopped = false
 
   const schedule = (delayMs: number): void => {
@@ -36,7 +37,17 @@ export function createGitHubPoller(opts: {
   const runSync = async (): Promise<void> => {
     clearTimeout(timer)
     const wait = notBefore - clock.now().getTime()
-    if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait))
+    if (wait > 0) {
+      await new Promise<void>((resolve) => {
+        const handle = setTimeout(resolve, wait)
+        cancelWait = () => {
+          clearTimeout(handle)
+          resolve()
+        }
+      })
+      cancelWait = undefined
+    }
+    if (stopped) return
     let outcome: SyncOutcome
     try {
       outcome = await sync()
@@ -70,6 +81,7 @@ export function createGitHubPoller(opts: {
     async stop() {
       stopped = true
       clearTimeout(timer)
+      cancelWait?.()
       await running
     }
   }
