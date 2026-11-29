@@ -10,7 +10,7 @@ The driven Jira adapter. It implements the Work Tracking `IssueTracker` port (`c
 ## Invariants
 
 - Read-only: built-in tools are disabled (`--tools ''`), only `JIRA_READ_TOOLS` are allowed and `--permission-mode dontAsk` denies everything else (spec AC-011.5).
-- `claude` is run directly, so the native `claude.exe` works as is. On Windows, if that is not found, it falls back to `cmd.exe /d /s /c` with cmd-escaped arguments so an npm `claude.cmd` shim also works; cmd's exit code 9009 means claude is missing. A timeout in that fallback kills `cmd.exe`, not necessarily the claude process under it.
+- `claude` is run directly, so the native `claude.exe` works as is. On Windows, if that is not found, it falls back to `cmd.exe /d /s /c` with cmd-escaped arguments so an npm `claude.cmd` shim also works; cmd's exit code 9009 means claude is missing. A timeout or abort in that fallback kills the whole process tree with `taskkill /t /f`, so the claude process under `cmd.exe` stops too.
 - Each lookup has a 120 s timeout and passes the caller's abort signal to the claude process.
 - `lookup` always resolves with a Result and never rejects. A missing claude, a timeout or abort, a non-zero exit, `is_error`, unparsable or invalid output, and a reported tool error are all `Jira unavailable` with a `detail`; only a missing or invisible issue is `not found`.
 - zod is the anti-corruption layer: the structured output of `claude --output-format json` (`structured_output`) is validated before it becomes a `JiraIssue`. The JSON Schema given to `--json-schema` is generated from the same zod object, as draft-07 because the CLI rejects draft 2020-12.

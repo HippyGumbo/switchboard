@@ -51,7 +51,7 @@ fragment Pr on PullRequest {
       }
     }
   }
-  reviewRequests: timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+  reviewRequests: timelineItems(last: 10, itemTypes: [REVIEW_REQUESTED_EVENT]) {
     nodes {
       ... on ReviewRequestedEvent {
         createdAt

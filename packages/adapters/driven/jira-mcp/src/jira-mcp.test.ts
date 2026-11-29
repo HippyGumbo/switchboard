@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { issueContract, describeIssueTrackerContract } from '@sb/tracking/testing'
@@ -116,9 +116,16 @@ describe.runIf(process.platform === 'win32')('jira-mcp on Windows', () => {
     'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\echo.mjs" %*',
     ''
   ].join('\r\n')
-  const echo = `const output = { status: 'found', summary: JSON.stringify(process.argv.slice(2)),
-    url: 'https://acme.atlassian.net/browse/ABC-1' }
-  process.stdout.write(JSON.stringify({ is_error: false, structured_output: output }))`
+  // With SB_HANG set it records its pid there and runs until killed, like a slow lookup.
+  const echo = `import { writeFileSync } from 'node:fs'
+  if (process.env.SB_HANG) {
+    writeFileSync(process.env.SB_HANG, String(process.pid))
+    setInterval(() => {}, 1000)
+  } else {
+    const output = { status: 'found', summary: JSON.stringify(process.argv.slice(2)),
+      url: 'https://acme.atlassian.net/browse/ABC-1' }
+    process.stdout.write(JSON.stringify({ is_error: false, structured_output: output }))
+  }`
 
   let dir = ''
   let path: string | undefined
@@ -145,5 +152,20 @@ describe.runIf(process.platform === 'win32')('jira-mcp on Windows', () => {
     const result = await createJiraMcpTracker().lookup(issueContract.key, signal())
     if (!result.ok) throw new Error(result.error.detail)
     expect(JSON.parse(result.value.summary)).toEqual(expected)
+  })
+
+  it('abort kills the claude process under the claude.cmd shim', async () => {
+    const pidFile = join(dir, 'pid.txt')
+    process.env.SB_HANG = pidFile
+    try {
+      const controller = new AbortController()
+      const lookup = createJiraMcpTracker().lookup(issueContract.key, controller.signal)
+      while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50))
+      controller.abort()
+      expect(await lookup).toMatchObject({ ok: false, error: { status: 'Jira unavailable' } })
+      expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow()
+    } finally {
+      delete process.env.SB_HANG
+    }
   })
 })

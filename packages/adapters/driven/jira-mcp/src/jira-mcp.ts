@@ -1,4 +1,5 @@
 import { execFile, type ExecFileException, type ExecFileOptions } from 'node:child_process'
+import { join } from 'node:path'
 import { err, ok, type Result } from '@sb/kernel'
 import type { IssueLookupFailure, IssueTracker, JiraIssue } from '@sb/tracking'
 import { z } from 'zod'
@@ -58,6 +59,32 @@ const cmdQuote = (arg: string): string =>
     '^$1'
   )
 
+/**
+ * Runs cmd.exe like exec, but a timeout or abort kills its whole process tree: killing cmd.exe
+ * alone would leave the claude process under it running.
+ */
+const execTree = (
+  file: string,
+  args: string[],
+  { timeout, signal, ...opts }: ExecFileOptions & { timeout: number; signal: AbortSignal }
+) =>
+  new Promise<{ error: ExecFailure; stdout: string }>((resolve) => {
+    let killed = false
+    const kill = () => {
+      killed = true
+      const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+      execFile(taskkill, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => {})
+    }
+    const timer = setTimeout(kill, timeout)
+    const child = execFile(file, args, { ...opts, encoding: 'utf8' }, (error, stdout) => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', kill)
+      resolve({ error: error && killed ? Object.assign(error, { killed }) : error, stdout })
+    })
+    if (signal.aborted) kill()
+    else signal.addEventListener('abort', kill, { once: true })
+  })
+
 /** cmd.exe's exit code for a command it cannot find. */
 const CMD_NOT_FOUND = 9009
 
@@ -68,10 +95,14 @@ const runClaude: RunClaude = async (args, { timeoutMs, signal }) => {
   // which only cmd.exe can run.
   if (process.platform === 'win32' && error?.code === 'ENOENT') {
     const line = `"claude ${args.map(cmdQuote).join(' ')}"`
-    ;({ error, stdout } = await exec(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', line], {
-      ...opts,
-      windowsVerbatimArguments: true
-    }))
+    ;({ error, stdout } = await execTree(
+      process.env.ComSpec ?? 'cmd.exe',
+      ['/d', '/s', '/c', line],
+      {
+        ...opts,
+        windowsVerbatimArguments: true
+      }
+    ))
     if (error?.code === CMD_NOT_FOUND) throw { code: 'ENOENT' }
   }
   if (!error) return { code: 0, stdout }

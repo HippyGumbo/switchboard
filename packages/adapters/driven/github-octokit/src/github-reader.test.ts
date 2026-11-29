@@ -234,6 +234,18 @@ describe('createGitHubReader', () => {
     expect(wait).toBeLessThan(65_000)
   })
 
+  it('keeps the worst-case search cost under 10 points a page', async () => {
+    const { reader, sent } = github()
+    await reader.searchInbox()
+    const query = sent.find((s) => 'q' in s.variables)!.query
+    const size = (re: RegExp) => Number(query.match(re)![1])
+    // GitHub prices every nested connection at its full first/last size before running the query;
+    // Team.members under each review request dominates: hits × review requests connections.
+    const members =
+      size(/search\([^)]*first: (\d+)/) * size(/reviewRequests: timelineItems\(last: (\d+)/)
+    expect(members).toBeLessThanOrEqual(500)
+  })
+
   it('a primary rate limit waits for x-ratelimit-reset', async () => {
     const { reader } = github(async () =>
       json(
