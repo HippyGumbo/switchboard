@@ -2,7 +2,10 @@ import type { JSX } from 'react'
 import type { EngineView } from './engine-status'
 
 /** Renders the engine's status, with a retry button while waiting or failed. */
-export function StatusView(props: { view: EngineView; onRetry: () => void }): JSX.Element {
+export function StatusView(props: {
+  view: Exclude<EngineView, { kind: 'connected' }>
+  onRetry: () => void
+}): JSX.Element {
   const { view, onRetry } = props
   switch (view.kind) {
     case 'starting':
@@ -19,14 +22,6 @@ export function StatusView(props: { view: EngineView; onRetry: () => void }): JS
         <div>
           <p>{view.reason}</p>
           <button onClick={onRetry}>Retry</button>
-        </div>
-      )
-    case 'connected':
-      return (
-        <div>
-          <p>Connected</p>
-          <p>Database: schema v{view.health.db.schemaVersion}</p>
-          <p>GitHub: {view.health.github.login}</p>
         </div>
       )
     case 'reconnecting':

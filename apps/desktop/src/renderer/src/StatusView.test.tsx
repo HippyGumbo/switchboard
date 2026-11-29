@@ -6,31 +6,6 @@ import { StatusView } from './StatusView'
 afterEach(cleanup)
 
 describe('StatusView', () => {
-  it('connected shows connection, schema version and login', () => {
-    render(
-      <StatusView
-        view={{
-          kind: 'connected',
-          health: {
-            version: '1.0.0',
-            db: { status: 'ok', schemaVersion: 1 },
-            github: { login: 'octocat' },
-            lastCatchUpAt: null
-          },
-          client: {
-            getHealth: () => Promise.reject(new Error('unused')),
-            getInbox: () => Promise.reject(new Error('unused')),
-            subscribe: () => () => {}
-          }
-        }}
-        onRetry={() => {}}
-      />
-    )
-    screen.getByText('Connected')
-    screen.getByText('Database: schema v1')
-    screen.getByText('GitHub: octocat')
-  })
-
   it('error shows reason and Retry button that calls onRetry', () => {
     const onRetry = vi.fn()
     render(<StatusView view={{ kind: 'error', reason: 'engine crashed' }} onRetry={onRetry} />)

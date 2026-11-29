@@ -11,6 +11,7 @@ The Electron shell: main process, preload and React renderer. It is a client of 
 ## Invariants
 
 - The renderer runs with `sandbox: true` and `contextIsolation: true`. Anything it needs goes through the preload.
+- The window never opens another Electron window: its open handler denies every request and hands only `https` URLs to the default browser.
 - `postinstall` runs `install-electron`, because Electron 45 does not download its binary on install. Keep it.
 
 ## Key decisions
