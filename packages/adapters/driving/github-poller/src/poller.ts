@@ -48,14 +48,7 @@ export function createGitHubPoller(opts: {
       cancelWait = undefined
     }
     if (stopped) return
-    let outcome: SyncOutcome
-    try {
-      outcome = await sync()
-    } catch (err) {
-      logger.error('GitHub sync threw', { error: String(err) })
-      outcome = { ok: false, failure: { reason: 'GitHub unreachable' } }
-    }
-    if (!outcome.ok) logger.warn('GitHub sync failed', { reason: outcome.failure.reason })
+    const outcome = await loggedSync(sync, logger)
     const retryAt = outcome.ok ? undefined : outcome.failure.retryAt
     notBefore = retryAt === undefined ? 0 : new Date(retryAt).getTime()
     if (!stopped) schedule(Math.max(intervalMs, notBefore - clock.now().getTime()))
@@ -85,4 +78,17 @@ export function createGitHubPoller(opts: {
       await running
     }
   }
+}
+
+/** A throwing sync counts as GitHub unreachable. */
+async function loggedSync(sync: () => Promise<SyncOutcome>, logger: Logger): Promise<SyncOutcome> {
+  let outcome: SyncOutcome
+  try {
+    outcome = await sync()
+  } catch (err) {
+    logger.error('GitHub sync threw', { error: String(err) })
+    outcome = { ok: false, failure: { reason: 'GitHub unreachable' } }
+  }
+  if (!outcome.ok) logger.warn('GitHub sync failed', { reason: outcome.failure.reason })
+  return outcome
 }
