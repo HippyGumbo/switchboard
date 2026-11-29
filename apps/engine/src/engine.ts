@@ -125,8 +125,23 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const repository = createPullRequestRepository(db, outbox)
   const cache = createJiraCache(db)
   const inboxChanged = () => api?.broadcast({ type: 'inbox.changed' })
+  // Replaced after a "gh token rejected" sync once the gh check passes again for the same account.
+  let reader = opts.githubReader(github.value)
+  const recheckGitHub = async () => {
+    const check = await opts.checkGitHub()
+    if (check.ok && check.value.login === login) reader = opts.githubReader(check.value)
+    else
+      logger.warn(
+        'gh recheck failed',
+        check.ok ? { login: check.value.login } : { reason: check.error }
+      )
+  }
   const syncGitHub = createSyncGitHub({
-    reader: opts.githubReader(github.value),
+    reader: {
+      searchInbox: () => reader.searchInbox(),
+      readPullRequest: (ref) => reader.readPullRequest(ref),
+      listOpenPullRequests: (repo) => reader.listOpenPullRequests(repo)
+    },
     repository,
     clock: systemClock,
     onChange: inboxChanged
@@ -142,6 +157,7 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const getInbox = createGetInbox({ repository, cache, clock: systemClock })
   const poller = createGitHubPoller({
     sync: async () => {
+      if (syncGitHub.status().failure === 'gh token rejected') await recheckGitHub()
       const outcome = await syncGitHub.run()
       await bus.deliverPending()
       linkIssues.queueDue()

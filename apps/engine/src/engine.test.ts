@@ -223,7 +223,7 @@ describe('engine', () => {
     await startOk()
 
     expect(existsSync(join(dataDir, 'switchboard.db'))).toBe(true)
-    expect(JSON.parse((await getHealth()).text).db).toEqual({ status: 'ok', schemaVersion: 2 })
+    expect(JSON.parse((await getHealth()).text).db).toEqual({ status: 'ok', schemaVersion: 3 })
   })
 
   it('migration failure throws before any ready message', async () => {
@@ -389,6 +389,39 @@ describe('engine', () => {
     await until(() => received.length === 1)
 
     expect(received[0]).toMatchObject({ type: 'test.leftover', payload: { n: 1 } })
+  })
+
+  it.each([
+    ['logged in again as the same account', ok(session), null],
+    ['logged out', err('gh not logged in' as const), 'gh token rejected'],
+    ['logged in as another account', ok({ ...session, login: 'hubber' }), 'gh token rejected']
+  ] as const)('a rejected token recovers after the gh recheck: %s', async (_, recheck, failure) => {
+    const rejected = createFakeGitHubReader()
+    rejected.fail.searchInbox = { reason: 'gh token rejected' }
+    const readers = [rejected]
+    const searches = () => rejected.calls.filter((c) => c.method === 'searchInbox').length
+    let made = 0
+    await startOk({
+      checkGitHub: checkSequence(ok(session), recheck),
+      githubReader: () => {
+        const reader = readers.length
+          ? readers.shift()!
+          : createFakeGitHubReader({ hits: [hit(snapshot(1))] })
+        made++
+        return reader
+      }
+    })
+    await untilInbox((i) => i.sync.failure === 'gh token rejected')
+
+    channel.emit({ type: 'resume' })
+    const inbox =
+      failure === null
+        ? await untilInbox((i) => i.sync.failure === null && i.pullRequests.length === 1)
+        : (await until(() => searches() === 2), await untilInbox((i) => !i.sync.running))
+
+    expect(inbox.sync.failure).toBe(failure)
+    if (recheck.ok && recheck.value.login !== session.login) expect(made).toBe(1)
+    expect(channel.sent.some((m) => m.type === 'gh-auth-failed')).toBe(false)
   })
 
   it('github sync runs as a catch-up job on start and on resume', async () => {

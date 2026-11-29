@@ -13,6 +13,7 @@ The composition root and the process that owns all state and every external call
 - Nothing is served before the migration succeeds and GitHub answers; a gh-auth failure exits with `EXIT_GH_AUTH` without serving.
 - `engine.json` (port and per-launch token, mode 0600) is removed at start and on stop, so a stale file never points at a dead engine.
 - Catch-up jobs run after start and on every `resume`; the GitHub sync is one of them.
+- After a sync fails with "gh token rejected", the gh check runs again before each following sync. Only a session for the account the engine started with replaces the reader; anything else keeps the failure (spec AC-009.7).
 - Stop order: poller, Jira lookups, catch-up, HTTP server, `engine.json`, database. Nothing writes to the database after it closes.
 
 ## Key decisions
