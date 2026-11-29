@@ -503,23 +503,32 @@ describe('engine', () => {
   })
 
   it('sync and lookups broadcast inbox.changed', async () => {
-    const tracker = createFakeIssueTracker()
+    const tracker = createFakeIssueTracker({
+      'SB-1': {
+        key: 'SB-1',
+        summary: 'Thing',
+        url: 'https://example.atlassian.net/browse/SB-1',
+        acceptanceCriteria: null
+      }
+    })
     let open: () => void = () => {}
     tracker.gate = new Promise((resolve) => (open = resolve))
-    await startOk({
-      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1))] }),
-      issueTracker: tracker
-    })
+    const reader = createFakeGitHubReader({ hits: [hit(snapshot(1))] })
+    const searches = () => reader.calls.filter((c) => c.method === 'searchInbox').length
+    await startOk({ githubReader: () => reader, issueTracker: tracker })
     const { port, token } = ready()
     const changes = await wireEvents(port, token, 'inbox.changed')
     await until(() => tracker.calls.length === 1)
 
     channel.emit({ type: 'resume' })
-    await until(() => changes.events.length >= 1)
+    await until(() => searches() === 2)
+    await untilInbox((i) => !i.sync.running)
+    await until(() => changes.events.length >= 2)
     const afterSync = changes.events.length
     open()
     await until(() => changes.events.length > afterSync)
 
+    expect((await getInbox()).pullRequests[0]?.jira?.status).toBe('found')
     expect(tracker.calls).toEqual(['SB-1'])
   })
 
