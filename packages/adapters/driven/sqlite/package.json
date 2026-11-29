@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@sb/kernel": "workspace:*",
+    "@sb/tracking": "workspace:*",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4"
   }

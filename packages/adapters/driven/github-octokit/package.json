@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@octokit/core": "^7.0.8",
-    "@sb/kernel": "workspace:*"
+    "@sb/kernel": "workspace:*",
+    "@sb/tracking": "workspace:*"
   },
   "devDependencies": {
     "@sb/config": "workspace:*",

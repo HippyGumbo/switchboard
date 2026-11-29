@@ -6,7 +6,21 @@
       "idx": 0,
       "version": "6",
       "when": 1795901884994,
-      "tag": "0000_overrated_fallen_one",
+      "tag": "0000_create_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795911369607,
+      "tag": "0001_create_pull_requests_and_jira_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795964938702,
+      "tag": "0002_add_latest_changes_requested_at",
       "breakpoints": true
     }
   ]

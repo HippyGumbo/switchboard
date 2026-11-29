@@ -135,7 +135,8 @@ switchboard/
 │  ├─ engine/                     composition root: builds adapters, injects them into use cases,
 │  │                              starts the driving adapters; runs as utilityProcess or plain Node
 │  ├─ desktop/                    Electron: main (window, tray, sb://, supervises engine), preload,
-│  │  └─ src/renderer/            React UI; routes/ + features/; talks only to @sb/api-client
+│  │  └─ src/renderer/            React UI; routes/ + features/; talks only to @sb/api-client;
+│  │                              shadcn primitives in src/components/ui/ (added by the shadcn CLI)
 │  └─ cli/                        `sb` CLI, a client of the local API
 ├─ packages/
 │  ├─ kernel/                     shared kernel: IDs, Sha, PrRef, FilePosition, DomainEvent, Result, Clock
@@ -166,7 +167,7 @@ switchboard/
 │  ├─ api-contract/               zod DTOs and wire events: the published language for clients
 │  ├─ api-client/                 typed client for the renderer and the CLI
 │  ├─ contracts/                  sb.review/v1 JSON Schema, generated types, fixtures
-│  ├─ ui/                         shadcn and GitHub-style components, with Storybook stories
+│  ├─ ui/                         GitHub-style app components, with Storybook stories
 │  └─ config/                     tsconfig, eslint, dependency-cruiser rules, tailwind preset
 ├─ nvim/switchboard.nvim/         Lua plugin, a client of the local API
 ├─ scripts/                       style-corpus export (SB-3.1)

@@ -3,12 +3,29 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GhAuthFailureReason, Health } from '@sb/api-contract'
 import type { GitHubCheckFailure, GitHubSession } from '@sb/github-octokit'
+import { createGitHubPoller } from '@sb/github-poller'
 import { startHttpApi, type HttpApi } from '@sb/http-api'
 import { systemClock, type Result } from '@sb/kernel'
-import { createOutbox, migrate, openDatabase, schemaVersion } from '@sb/sqlite'
+import {
+  createJiraCache,
+  createOutbox,
+  createPullRequestRepository,
+  migrate,
+  openDatabase,
+  schemaVersion
+} from '@sb/sqlite'
+import {
+  createGetInbox,
+  createLinkIssues,
+  createSyncGitHub,
+  type GitHubReader,
+  type IssueTracker,
+  type SyncOutcome
+} from '@sb/tracking'
 import { createCatchUp, type CatchUpJob } from './catch-up'
 import { createEventBus, type EventHandler } from './event-bus'
 import { createWaker, waitForGitHub, type Waker } from './github-wait'
+import { toInboxResponse } from './inbox-dto'
 import { createFileLogger } from './logger'
 import type { ParentChannel } from './parent-channel'
 
@@ -20,6 +37,8 @@ export interface EngineOptions {
   migrationsFolder: string
   channel: ParentChannel
   checkGitHub: () => Promise<Result<GitHubSession, GitHubCheckFailure>>
+  githubReader: (session: GitHubSession) => GitHubReader
+  issueTracker: IssueTracker
   waker?: Waker
   catchUpJobs?: CatchUpJob[]
   /** Registered before the startup drain, so they receive events left over from the last run. */
@@ -58,7 +77,8 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
     throw error
   }
 
-  const bus = createEventBus(createOutbox(db, systemClock), logger)
+  const outbox = createOutbox(db, systemClock)
+  const bus = createEventBus(outbox, logger)
   for (const subscriber of opts.subscribers ?? []) bus.subscribe(subscriber)
   bus.deliverPending().catch(logFailure('event delivery failed'))
 
@@ -103,8 +123,66 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   }
   login = github.value.login
 
+  const repository = createPullRequestRepository(db, outbox)
+  const cache = createJiraCache(db)
+  const inboxChanged = () => api?.broadcast({ type: 'inbox.changed' })
+  // Replaced after a "gh token rejected" sync once the gh check passes again for the same account.
+  let reader = opts.githubReader(github.value)
+  /** True when the reader now has a token for the starting account. */
+  const recheckGitHub = async (): Promise<boolean> => {
+    const check = await opts.checkGitHub()
+    if (check.ok && check.value.login === login) {
+      reader = opts.githubReader(check.value)
+      return true
+    }
+    logger.warn(
+      'gh recheck failed',
+      check.ok ? { login: check.value.login } : { reason: check.error }
+    )
+    return false
+  }
+  const syncGitHub = createSyncGitHub({
+    reader: {
+      searchInbox: () => reader.searchInbox(),
+      readPullRequest: (ref) => reader.readPullRequest(ref),
+      listOpenPullRequests: (repo) => reader.listOpenPullRequests(repo)
+    },
+    repository,
+    clock: systemClock,
+    onChange: inboxChanged
+  })
+  const linkIssues = createLinkIssues({
+    tracker: opts.issueTracker,
+    repository,
+    cache,
+    clock: systemClock,
+    logger,
+    onChange: inboxChanged
+  })
+  const getInbox = createGetInbox({ repository, cache, clock: systemClock })
+  const poller = createGitHubPoller({
+    sync: async () => {
+      // The old token is known to be rejected, so without a new one the status stays as it is.
+      const outcome: SyncOutcome =
+        syncGitHub.status().failure === 'gh token rejected' && !(await recheckGitHub())
+          ? { ok: false, failure: { reason: 'gh token rejected' } }
+          : await syncGitHub.run()
+      await bus.deliverPending()
+      linkIssues.queueDue()
+      return outcome
+    },
+    clock: systemClock,
+    logger
+  })
+  catchUp.register({ name: 'github-sync', run: () => poller.syncNow() })
+
   const token = randomBytes(32).toString('hex')
-  const server = await startHttpApi({ token, getHealth: health, logger })
+  const server = await startHttpApi({
+    token,
+    getHealth: health,
+    getInbox: () => toInboxResponse(getInbox(), syncGitHub.status()),
+    logger
+  })
   api = server
   writeFileSync(connectionFile, JSON.stringify({ port: server.port, token }), {
     mode: 0o600
@@ -117,6 +195,8 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
     engine: {
       port: server.port,
       stop: async () => {
+        await poller.stop()
+        await linkIssues.stop()
         await catchingUp
         await server.close()
         rmSync(connectionFile, { force: true })

@@ -1,5 +1,10 @@
 {
   "extends": "@sb/config/tsconfig.base.json",
-  "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM"] },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "lib": ["ES2023", "DOM"],
+    "paths": { "@/*": ["./src/renderer/src/*"] }
+  },
   "include": ["src/renderer/src/**/*"]
 }

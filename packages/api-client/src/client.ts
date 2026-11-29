@@ -2,13 +2,17 @@ import {
   EVENTS_PATH,
   HEALTH_PATH,
   HealthSchema,
+  INBOX_PATH,
+  InboxResponseSchema,
   WireEventSchema,
   type Health,
+  type InboxResponse,
   type WireEvent
 } from '@sb/api-contract'
 
 export interface ApiClient {
   getHealth(): Promise<Health>
+  getInbox(): Promise<InboxResponse>
   subscribe(onEvent: (e: WireEvent) => void, onClose?: () => void): () => void
 }
 
@@ -26,6 +30,13 @@ export function createApiClient(conn: { port: number; token: string }): ApiClien
       })
       if (!res.ok) throw new Error(`GET ${HEALTH_PATH} failed with ${res.status}`)
       return HealthSchema.parse(await res.json())
+    },
+    async getInbox() {
+      const res = await fetch(`http://${host}${INBOX_PATH}`, {
+        headers: { Authorization: `Bearer ${conn.token}` }
+      })
+      if (!res.ok) throw new Error(`GET ${INBOX_PATH} failed with ${res.status}`)
+      return InboxResponseSchema.parse(await res.json())
     },
     subscribe(onEvent, onClose) {
       const ws = new WebSocket(`ws://${host}${EVENTS_PATH}?token=${encodeURIComponent(conn.token)}`)

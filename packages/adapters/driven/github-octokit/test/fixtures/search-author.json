@@ -1,0 +1,67 @@
+{
+  "data": {
+    "search": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "Y3Vyc29yOjE="
+      },
+      "nodes": [
+        {
+          "number": 1,
+          "url": "https://github.com/acme/api/pull/1",
+          "title": "Add login endpoint",
+          "body": "Adds POST /login.",
+          "isDraft": false,
+          "state": "OPEN",
+          "isCrossRepository": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "author": {
+            "login": "octo"
+          },
+          "repository": {
+            "nameWithOwner": "acme/api"
+          },
+          "baseRefName": "main",
+          "headRefName": "feat/login",
+          "headRefOid": "1111111111111111111111111111111111111111",
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-01T09:00:00Z",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "forcePushes": {
+            "nodes": [
+              {
+                "createdAt": "2026-11-01T10:00:00Z"
+              }
+            ]
+          },
+          "reviewRequests": {
+            "nodes": []
+          },
+          "reviews": {
+            "nodes": []
+          },
+          "changesRequested": {
+            "nodes": []
+          },
+          "comments": {
+            "nodes": [
+              {
+                "createdAt": "2026-11-01T10:30:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

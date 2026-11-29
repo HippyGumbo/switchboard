@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, powerMonitor, Tray } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, powerMonitor, shell, Tray } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createAppController, type AppController } from './app-controller'
 import { launchEngine } from './engine-launcher'
+import { externalLinkHandler } from './external-links'
 import { launchedAtLogin, type Settings } from './login-item'
 import { createSupervisor } from './supervisor'
 
@@ -43,6 +44,7 @@ function start(): void {
       contextIsolation: true
     }
   })
+  win.webContents.setWindowOpenHandler(externalLinkHandler(shell.openExternal))
   let ready = false
   let showWhenReady = false
   win.once('ready-to-show', () => {

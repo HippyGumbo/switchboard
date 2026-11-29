@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { createGitHubLoginCheck } from '@sb/github-octokit'
+import { createGitHubLoginCheck, createGitHubReader } from '@sb/github-octokit'
+import { createJiraMcpTracker } from '@sb/jira-mcp'
 import { EXIT_GH_AUTH, startEngine } from './engine'
 import { createParentChannel } from './parent-channel'
 
@@ -20,7 +21,9 @@ async function main(): Promise<void> {
     version: env('SB_APP_VERSION'),
     migrationsFolder: join(__dirname, 'migrations'),
     channel,
-    checkGitHub: createGitHubLoginCheck()
+    checkGitHub: createGitHubLoginCheck(),
+    githubReader: createGitHubReader,
+    issueTracker: createJiraMcpTracker()
   })
   if (!result.ok) {
     channel.close()

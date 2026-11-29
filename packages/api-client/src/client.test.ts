@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Health, WireEvent } from '@sb/api-contract'
+import type { Health, InboxResponse, WireEvent } from '@sb/api-contract'
 import { startHttpApi, type HttpApi } from '@sb/http-api'
 import type { Logger } from '@sb/kernel'
 import { createApiClient } from './index'
@@ -13,6 +13,11 @@ const health: Health = {
   lastCatchUpAt: null
 }
 
+const inbox: InboxResponse = {
+  pullRequests: [],
+  sync: { lastSyncedAt: null, running: false, failure: null }
+}
+
 const logger: Logger = { info: () => {}, warn: () => {}, error: () => {} }
 
 let api: HttpApi | undefined
@@ -23,7 +28,7 @@ afterEach(async () => {
 })
 
 const start = async () => {
-  api = await startHttpApi({ token, getHealth: () => health, logger })
+  api = await startHttpApi({ token, getHealth: () => health, getInbox: () => inbox, logger })
   return api
 }
 
@@ -53,5 +58,15 @@ describe('createApiClient', () => {
   it('getHealth rejects on 401 with a wrong token', async () => {
     const { port } = await start()
     await expect(createApiClient({ port, token: 'wrong' }).getHealth()).rejects.toThrow('401')
+  })
+
+  it('getInbox returns the parsed inbox', async () => {
+    const { port } = await start()
+    await expect(createApiClient({ port, token }).getInbox()).resolves.toEqual(inbox)
+  })
+
+  it('getInbox rejects on 401 with a wrong token', async () => {
+    const { port } = await start()
+    await expect(createApiClient({ port, token: 'wrong' }).getInbox()).rejects.toThrow('401')
   })
 })
