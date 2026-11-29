@@ -2,6 +2,7 @@ import { err, ok, Sha, type PrRef } from '@sb/kernel'
 import {
   prKey,
   type BranchPr,
+  type ChangesRequestedReview,
   type CiState,
   type GitHubReader,
   type GitHubReadFailure,
@@ -221,12 +222,28 @@ function viewerRequestedAt(pr: PrNode, viewer: Viewer): string | null {
   return isoOrNull(pr.reviewRequests.nodes.filter(isViewer).at(-1)?.createdAt)
 }
 
-function toSnapshot(pr: PrNode, viewer: Viewer): PullRequestSnapshot {
-  const commit = pr.commits.nodes[0]?.commit
-  const pushes = [commit?.committedDate, pr.forcePushes.nodes[0]?.createdAt]
+/** The later of the head commit and the latest force push, else the PR's creation. */
+function lastPushOf(pr: PrNode): string {
+  const pushes = [pr.commits.nodes[0]?.commit.committedDate, pr.forcePushes.nodes[0]?.createdAt]
     .filter((t): t is string => t !== undefined)
     .map(iso)
+  return pushes.reduce((latest, t) => (t > latest ? t : latest), pushes[0] ?? iso(pr.createdAt))
+}
+
+function changesRequestedOf(pr: PrNode): ChangesRequestedReview | null {
   const changes = pr.changesRequested.nodes[0]
+  if (!changes) return null
+  return {
+    reviewId: changes.id,
+    reviewer: loginOf(changes.author),
+    submittedAt: iso(changes.submittedAt)
+  }
+}
+
+const ciStateOf = (pr: PrNode): CiState =>
+  CI_STATES[pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? 'none'
+
+function toSnapshot(pr: PrNode, viewer: Viewer): PullRequestSnapshot {
   return {
     ref: { repo: pr.repository.nameWithOwner, number: pr.number },
     title: pr.title,
@@ -239,21 +256,12 @@ function toSnapshot(pr: PrNode, viewer: Viewer): PullRequestSnapshot {
     headRef: pr.headRefName,
     isCrossRepository: pr.isCrossRepository,
     headSha: Sha(pr.headRefOid),
-    ciState: CI_STATES[commit?.statusCheckRollup?.state ?? ''] ?? 'none',
-    lastPushAt: pushes.reduce(
-      (latest, t) => (t > latest ? t : latest),
-      pushes[0] ?? iso(pr.createdAt)
-    ),
+    ciState: ciStateOf(pr),
+    lastPushAt: lastPushOf(pr),
     lastReviewAt: isoOrNull(pr.reviews.nodes[0]?.submittedAt),
     lastCommentAt: isoOrNull(pr.comments.nodes[0]?.createdAt),
     reviewRequestedAt: viewerRequestedAt(pr, viewer),
-    latestChangesRequested: changes
-      ? {
-          reviewId: changes.id,
-          reviewer: loginOf(changes.author),
-          submittedAt: iso(changes.submittedAt)
-        }
-      : null,
+    latestChangesRequested: changesRequestedOf(pr),
     closedAt: isoOrNull(pr.mergedAt ?? pr.closedAt)
   }
 }
@@ -275,18 +283,87 @@ function retryAtOf(headers: Record<string, string | undefined>): string | undefi
   return undefined
 }
 
-function failureOf(error: unknown): GitHubReadFailure {
-  const { status, headers: graphqlHeaders, response, errors } = error as OctokitFailure
-  const headers = response?.headers ?? graphqlHeaders ?? {}
-  const rateLimited =
+function isRateLimited(headers: Record<string, string | undefined>, failure: OctokitFailure) {
+  return (
     headers['x-ratelimit-remaining'] === '0' ||
     headers['retry-after'] !== undefined ||
-    errors?.some((e) => e.type === 'RATE_LIMITED') === true
+    failure.errors?.some((e) => e.type === 'RATE_LIMITED') === true
+  )
+}
+
+function failureOf(error: unknown): GitHubReadFailure {
+  const failure = error as OctokitFailure
+  const { status, response } = failure
+  const headers = response?.headers ?? failure.headers ?? {}
+  const rateLimited = isRateLimited(headers, failure)
   if (status === 401 || (status === 403 && !rateLimited)) return { reason: 'gh token rejected' }
   if (!rateLimited) return { reason: 'GitHub unreachable' }
   const retryAt = retryAtOf(headers)
   return retryAt ? { reason: 'rate limited', retryAt } : { reason: 'rate limited' }
 }
+
+type Query = <T>(document: string, variables: Record<string, unknown>) => Promise<T>
+
+const NO_MEMBERSHIP: Membership = { author: false, reviewRequested: false, reviewedBy: false }
+
+/**
+ * A GraphQL query that aborts after `timeoutMs`. Errors that all carry a path are node-level (e.g.
+ * a PR in an org whose SAML SSO the token isn't authorized for); GitHub nulls those nodes and still
+ * returns the rest.
+ */
+function createQuery(session: GitHubSession, timeoutMs: number): Query {
+  return async <T>(document: string, variables: Record<string, unknown>): Promise<T> => {
+    try {
+      return await session.octokit.graphql<T>(document, {
+        ...variables,
+        request: { signal: AbortSignal.timeout(timeoutMs) }
+      })
+    } catch (error) {
+      const { name, data, errors } = error as { name?: string; data?: T | null } & OctokitFailure
+      if (name === 'GraphqlResponseError' && data && errors?.every((e) => e.path)) return data
+      throw error
+    }
+  }
+}
+
+async function paged<T, D>(
+  query: Query,
+  document: string,
+  variables: Record<string, unknown>,
+  pageOf: (data: D) => Page<T>
+): Promise<T[]> {
+  const found: T[] = []
+  let after: string | null = null
+  for (;;) {
+    const page: Page<T> = pageOf(await query<D>(document, { ...variables, after }))
+    found.push(...page.nodes.filter((node) => node !== null))
+    if (!page.pageInfo.hasNextPage) return found
+    after = page.pageInfo.endCursor
+  }
+}
+
+/** Teams the token can't read (an error, or a null org) don't count; they never fail a search. */
+async function readTeams(query: Query, login: string): Promise<ReadonlySet<string>> {
+  try {
+    const { viewer } = await query<{
+      viewer: { organizations: Nodes<{ login: string; teams: Nodes<{ slug: string }> | null }> }
+    }>(VIEWER_TEAMS_QUERY, { login })
+    return new Set(
+      viewer.organizations.nodes.flatMap((org) =>
+        (org?.teams?.nodes ?? []).map((team) => `${org.login}/${team.slug}`.toLowerCase())
+      )
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+const toBranchPr = (pr: OpenPrNode): BranchPr => ({
+  number: pr.number,
+  baseRef: pr.baseRefName,
+  headRef: pr.headRefName,
+  isCrossRepository: pr.isCrossRepository
+})
 
 const isNotFound = (error: unknown): boolean =>
   (error as OctokitFailure).errors?.some((e) => e.type === 'NOT_FOUND') === true
@@ -299,72 +376,27 @@ export function createGitHubReader(
   session: GitHubSession,
   opts: { timeoutMs?: number } = {}
 ): GitHubReader {
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const query = async <T>(document: string, variables: Record<string, unknown>): Promise<T> => {
-    try {
-      return await session.octokit.graphql<T>(document, {
-        ...variables,
-        request: { signal: AbortSignal.timeout(timeoutMs) }
-      })
-    } catch (error) {
-      // Errors that all carry a path are node-level (e.g. a PR in an org whose SAML SSO the
-      // token isn't authorized for); GitHub nulls those nodes and still returns the rest.
-      const { name, data, errors } = error as { name?: string; data?: T | null } & OctokitFailure
-      if (name === 'GraphqlResponseError' && data && errors?.every((e) => e.path)) return data
-      throw error
-    }
-  }
-
-  async function paged<T, D>(
-    document: string,
-    variables: Record<string, unknown>,
-    pageOf: (data: D) => Page<T>
-  ): Promise<T[]> {
-    const found: T[] = []
-    let after: string | null = null
-    for (;;) {
-      const page: Page<T> = pageOf(await query<D>(document, { ...variables, after }))
-      found.push(...page.nodes.filter((node) => node !== null))
-      if (!page.pageInfo.hasNextPage) return found
-      after = page.pageInfo.endCursor
-    }
-  }
-
-  /** Teams the token can't read (an error, or a null org) don't count; they never fail a search. */
-  async function readTeams(): Promise<ReadonlySet<string>> {
-    try {
-      const { viewer } = await query<{
-        viewer: { organizations: Nodes<{ login: string; teams: Nodes<{ slug: string }> | null }> }
-      }>(VIEWER_TEAMS_QUERY, { login: session.login })
-      return new Set(
-        viewer.organizations.nodes.flatMap((org) =>
-          (org?.teams?.nodes ?? []).map((team) => `${org.login}/${team.slug}`.toLowerCase())
-        )
-      )
-    } catch {
-      return new Set()
-    }
-  }
-
-  // The teams of the last search, so readPullRequest in the same sync matches the same way.
+  const query = createQuery(session, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  /** The teams of the last search, so readPullRequest in the same sync matches the same way. */
   let viewer: Viewer = { login: session.login, teams: new Set() }
 
   return {
     async searchInbox() {
-      viewer = { login: session.login, teams: await readTeams() }
+      viewer = { login: session.login, teams: await readTeams(query, session.login) }
       const hits = new Map<string, SearchHit>()
       try {
         for (const [flag, qualifier] of SEARCHES) {
           const q = `is:pr is:open ${qualifier}:${session.login}`
-          const prs = await paged(SEARCH_QUERY, { q }, (d: { search: Page<PrNode> }) => d.search)
+          const prs = await paged(
+            query,
+            SEARCH_QUERY,
+            { q },
+            (d: { search: Page<PrNode> }) => d.search
+          )
           for (const pr of prs) {
             const snapshot = toSnapshot(pr, viewer)
             const key = prKey(snapshot.ref)
-            const membership = hits.get(key)?.membership ?? {
-              author: false,
-              reviewRequested: false,
-              reviewedBy: false
-            }
+            const membership = hits.get(key)?.membership ?? NO_MEMBERSHIP
             hits.set(key, { snapshot, membership: { ...membership, [flag]: true } })
           }
         }
@@ -391,18 +423,12 @@ export function createGitHubReader(
       const [owner, name] = repo.split('/')
       try {
         const open = await paged(
+          query,
           OPEN_PULL_REQUESTS_QUERY,
           { owner, name },
           (d: { repository: { pullRequests: Page<OpenPrNode> } }) => d.repository.pullRequests
         )
-        return ok(
-          open.map((pr): BranchPr => ({
-            number: pr.number,
-            baseRef: pr.baseRefName,
-            headRef: pr.headRefName,
-            isCrossRepository: pr.isCrossRepository
-          }))
-        )
+        return ok(open.map(toBranchPr))
       } catch (error) {
         return err(failureOf(error))
       }

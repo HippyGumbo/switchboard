@@ -39,17 +39,9 @@ export function createGitHubLoginCheck(
 ): () => Promise<Result<GitHubSession, GitHubCheckFailure>> {
   const exec = deps.exec ?? execGh
   return async () => {
-    let gh
-    try {
-      gh = await exec(['auth', 'token'])
-    } catch (error) {
-      // A hung gh (e.g. a keyring prompt) may recover, so keep waiting rather than fail.
-      return err((error as { killed?: unknown }).killed ? 'unreachable' : 'gh not installed')
-    }
-    const token = gh.stdout.trim()
-    if (gh.code !== 0 || token === '') return err('gh not logged in')
-
-    const octokit = new Octokit({ auth: token, request: { fetch: deps.fetch } })
+    const token = await readGhToken(exec)
+    if (!token.ok) return token
+    const octokit = new Octokit({ auth: token.value, request: { fetch: deps.fetch } })
     try {
       const { viewer } = await octokit.graphql<{ viewer: { login: string } }>(
         'query { viewer { login } }',
@@ -57,18 +49,34 @@ export function createGitHubLoginCheck(
       )
       return ok({ login: viewer.login, octokit })
     } catch (error) {
-      const { status, response } = error as {
-        status?: unknown
-        response?: { headers?: Record<string, string | undefined> }
-      }
-      // A 403 without rate-limit headers means GitHub refuses this token (SSO, revoked access);
-      // a rate-limited 403 is transient, so keep waiting.
-      const rateLimited =
-        response?.headers?.['x-ratelimit-remaining'] === '0' ||
-        response?.headers?.['retry-after'] !== undefined
-      return err(
-        status === 401 || (status === 403 && !rateLimited) ? 'token rejected' : 'unreachable'
-      )
+      return err(viewerFailureOf(error))
     }
   }
+}
+
+/** A hung gh (e.g. a keyring prompt) may recover, so it is unreachable rather than a failure. */
+async function readGhToken(exec: ExecGh): Promise<Result<string, GitHubCheckFailure>> {
+  let gh
+  try {
+    gh = await exec(['auth', 'token'])
+  } catch (error) {
+    return err((error as { killed?: unknown }).killed ? 'unreachable' : 'gh not installed')
+  }
+  const token = gh.stdout.trim()
+  return gh.code !== 0 || token === '' ? err('gh not logged in') : ok(token)
+}
+
+/**
+ * A 403 without rate-limit headers means GitHub refuses this token (SSO, revoked access); a
+ * rate-limited 403 is transient, so it stays unreachable.
+ */
+function viewerFailureOf(error: unknown): GitHubCheckFailure {
+  const { status, response } = error as {
+    status?: unknown
+    response?: { headers?: Record<string, string | undefined> }
+  }
+  const headers = response?.headers ?? {}
+  const rateLimited =
+    headers['x-ratelimit-remaining'] === '0' || headers['retry-after'] !== undefined
+  return status === 401 || (status === 403 && !rateLimited) ? 'token rejected' : 'unreachable'
 }

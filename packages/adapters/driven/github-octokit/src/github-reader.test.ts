@@ -153,21 +153,22 @@ describe('createGitHubReader', () => {
     const { reader } = github()
     const result = await reader.searchInbox()
     if (!result.ok) throw new Error(result.error.reason)
-    const authored = hitFor(result.value, 'acme/api', 1)?.snapshot
-    expect(authored?.lastPushAt).toBe('2026-11-01T10:00:00.000Z')
-    expect(authored?.lastCommentAt).toBe('2026-11-01T10:30:00.000Z')
-    const requested = hitFor(result.value, 'acme/web', 7)?.snapshot
-    expect(requested?.lastPushAt).toBe('2026-11-01T09:00:00.000Z')
-    expect(requested?.lastReviewAt).toBe('2026-11-01T11:00:00.000Z')
-    expect(requested?.reviewRequestedAt).toBe('2026-11-01T09:05:00.000Z')
-    expect(requested?.latestChangesRequested).toEqual({
+    const authored = hitFor(result.value, 'acme/api', 1)!.snapshot
+    expect(authored.lastPushAt).toBe('2026-11-01T10:00:00.000Z')
+    expect(authored.lastCommentAt).toBe('2026-11-01T10:30:00.000Z')
+    const requested = hitFor(result.value, 'acme/web', 7)!.snapshot
+    expect(requested.lastPushAt).toBe('2026-11-01T09:00:00.000Z')
+    expect(requested.lastReviewAt).toBe('2026-11-01T11:00:00.000Z')
+    expect(requested.reviewRequestedAt).toBe('2026-11-01T09:05:00.000Z')
+    expect(requested.latestChangesRequested).toEqual({
       reviewId: 'PRR_kwDOAAAAAc4AAAAB',
       reviewer: 'bob',
       submittedAt: '2026-11-01T11:00:00.000Z'
     })
     const merged = await reader.readPullRequest(githubContract.merged.ref)
-    expect(merged.ok && merged.value?.lastPushAt).toBe('2026-10-31T12:00:00.000Z')
-    expect(merged.ok && merged.value?.closedAt).toBe('2026-10-31T14:00:00.000Z')
+    if (!merged.ok || !merged.value) throw new Error('expected the merged PR')
+    expect(merged.value.lastPushAt).toBe('2026-10-31T12:00:00.000Z')
+    expect(merged.value.closedAt).toBe('2026-10-31T14:00:00.000Z')
   })
 
   it('a PR with no commits or force pushes takes its creation time as the push time', async () => {
@@ -320,11 +321,13 @@ describe('createGitHubReader', () => {
     expect(wait).toBeLessThan(65_000)
   })
 
+  /**
+   * GitHub prices a nested connection once per parent node: Team.members under every review
+   * request of every hit made a search page cost about 8 points.
+   */
   it('the search reads the last 100 review requests and no team members', async () => {
     const { reader, sent } = github()
     await reader.searchInbox()
-    // GitHub prices a nested connection once per parent node: Team.members under every review
-    // request of every hit made a search page cost about 8 points.
     const query = sent.find((s) => 'q' in s.variables)!.query
     expect(query).toMatch(/reviewRequests: timelineItems\(last: 100/)
     expect(query).not.toContain('members(')
