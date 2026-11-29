@@ -22,6 +22,7 @@ const pullRequest = (number: number, overrides: Partial<PullRequest> = {}): Pull
   closedAt: null,
   jiraKey: null,
   latestChangesRequestedId: null,
+  latestChangesRequestedAt: null,
   ...overrides
 })
 

@@ -76,7 +76,8 @@ describe('tracking store', () => {
       lastActivityAt: '2026-11-01T10:00:00.000Z',
       closedAt: '2026-11-02T10:00:00.000Z',
       jiraKey: 'ABC-1',
-      latestChangesRequestedId: 'r1'
+      latestChangesRequestedId: 'r1',
+      latestChangesRequestedAt: '2026-11-01T09:00:00.000Z'
     }
     const entry: JiraCacheEntry = {
       key: 'ABC-1',

@@ -29,7 +29,8 @@ export const pullRequests = sqliteTable(
     lastActivityAt: text('last_activity_at').notNull(),
     closedAt: text('closed_at'),
     jiraKey: text('jira_key'),
-    latestChangesRequestedId: text('latest_changes_requested_id')
+    latestChangesRequestedId: text('latest_changes_requested_id'),
+    latestChangesRequestedAt: text('latest_changes_requested_at')
   },
   (table) => [primaryKey({ columns: [table.repo, table.number] })]
 )

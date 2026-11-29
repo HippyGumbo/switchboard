@@ -27,7 +27,8 @@ function toRow(pr: PullRequest): PullRequestRow {
     lastActivityAt: pr.lastActivityAt,
     closedAt: pr.closedAt,
     jiraKey: pr.jiraKey,
-    latestChangesRequestedId: pr.latestChangesRequestedId
+    latestChangesRequestedId: pr.latestChangesRequestedId,
+    latestChangesRequestedAt: pr.latestChangesRequestedAt
   }
 }
 
@@ -52,7 +53,8 @@ function fromRow(row: PullRequestRow): PullRequest {
     lastActivityAt: row.lastActivityAt,
     closedAt: row.closedAt,
     jiraKey: row.jiraKey,
-    latestChangesRequestedId: row.latestChangesRequestedId
+    latestChangesRequestedId: row.latestChangesRequestedId,
+    latestChangesRequestedAt: row.latestChangesRequestedAt
   }
 }
 

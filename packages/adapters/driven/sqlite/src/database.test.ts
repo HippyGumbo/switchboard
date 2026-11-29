@@ -28,7 +28,7 @@ describe('database', () => {
 
   it('applies pending migrations', () => {
     migrate(db, migrationsFolder)
-    expect(schemaVersion(db)).toBe(2)
+    expect(schemaVersion(db)).toBe(3)
     expect(tableNames()).toContain('outbox')
   })
 
@@ -39,13 +39,13 @@ describe('database', () => {
     )
     migrate(db, migrationsFolder)
     expect(query<{ n: number }>('select count(*) as n from outbox')).toEqual([{ n: 1 }])
-    expect(schemaVersion(db)).toBe(2)
+    expect(schemaVersion(db)).toBe(3)
   })
 
   it('failed migration keeps previous schema version', () => {
     migrate(db, migrationsFolder)
     expect(() => migrate(db, brokenMigrations)).toThrow(/CREATE TABLE `broken`/)
-    expect(schemaVersion(db)).toBe(2)
+    expect(schemaVersion(db)).toBe(3)
   })
 
   it('creates the outbox, pull_requests and jira_cache tables', () => {

@@ -152,6 +152,65 @@ describe('observe', () => {
     expect(same.events).toEqual([])
   })
 
+  it('a dismissed newest review does not re-announce the older one', () => {
+    const { events } = observe(
+      stored({
+        latestChangesRequestedId: 'r2',
+        latestChangesRequestedAt: '2026-11-02T10:10:00.000Z'
+      }),
+      observation(
+        snapshot({
+          latestChangesRequested: {
+            reviewId: 'r1',
+            reviewer: 'alice',
+            submittedAt: '2026-11-02T10:00:00.000Z'
+          }
+        })
+      ),
+      NOW
+    )
+    expect(events).toEqual([])
+  })
+
+  it('a review newer than the stored one emits ChangesRequested', () => {
+    const submittedAt = '2026-11-02T10:20:00.000Z'
+    const { pr, events } = observe(
+      stored({
+        latestChangesRequestedId: 'r2',
+        latestChangesRequestedAt: '2026-11-02T10:10:00.000Z'
+      }),
+      observation(
+        snapshot({ latestChangesRequested: { reviewId: 'r3', reviewer: 'alice', submittedAt } })
+      ),
+      NOW
+    )
+    expect(events).toEqual([
+      {
+        type: 'ChangesRequested',
+        occurredAt: submittedAt,
+        payload: { pr: ref, reviewer: 'alice', reviewId: 'r3' }
+      }
+    ])
+    expect(pr.latestChangesRequestedAt).toBe(submittedAt)
+  })
+
+  it('a stored PR without a review time emits for a different review', () => {
+    const { events } = observe(
+      stored({ latestChangesRequestedId: 'r1', latestChangesRequestedAt: null }),
+      observation(
+        snapshot({
+          latestChangesRequested: {
+            reviewId: 'r2',
+            reviewer: 'alice',
+            submittedAt: '2026-11-02T09:00:00.000Z'
+          }
+        })
+      ),
+      NOW
+    )
+    expect(events.map((e) => e.type)).toEqual(['ChangesRequested'])
+  })
+
   it('merge or close emits PullRequestClosed at the close time', () => {
     const closedAt = '2026-11-02T07:00:00.000Z'
     const merged = observe(stored(), observation(snapshot({ state: 'merged', closedAt })), NOW)

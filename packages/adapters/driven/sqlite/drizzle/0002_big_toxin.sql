@@ -1,0 +1,1 @@
+ALTER TABLE `pull_requests` ADD `latest_changes_requested_at` text;

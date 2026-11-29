@@ -132,7 +132,8 @@ describe('SyncGitHub', () => {
         lastActivityAt: '2026-11-01T11:00:00.000Z',
         closedAt: null,
         jiraKey: 'ABC-9',
-        latestChangesRequestedId: null
+        latestChangesRequestedId: null,
+        latestChangesRequestedAt: null
       }
     ])
   })

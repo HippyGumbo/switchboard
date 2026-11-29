@@ -64,6 +64,7 @@ export interface PullRequest {
   closedAt: string | null
   jiraKey: string | null
   latestChangesRequestedId: string | null
+  latestChangesRequestedAt: string | null
 }
 
 export interface Observation {
@@ -120,7 +121,8 @@ export function observe(
     lastActivityAt: lastActivityOf(s),
     closedAt: s.closedAt,
     jiraKey: detectJiraKey(s.title, s.body),
-    latestChangesRequestedId: review?.reviewId ?? null
+    latestChangesRequestedId: review?.reviewId ?? null,
+    latestChangesRequestedAt: review?.submittedAt ?? null
   }
 
   const events: TrackingEvent[] = []
@@ -138,7 +140,13 @@ export function observe(
       payload: { pr: s.ref, previousSha: stored.headSha, headSha: s.headSha }
     })
   }
-  if (stored && review && review.reviewId !== stored.latestChangesRequestedId) {
+  if (
+    stored &&
+    review &&
+    review.reviewId !== stored.latestChangesRequestedId &&
+    (stored.latestChangesRequestedAt === null ||
+      Date.parse(review.submittedAt) > Date.parse(stored.latestChangesRequestedAt))
+  ) {
     events.push({
       type: 'ChangesRequested',
       occurredAt: review.submittedAt,
