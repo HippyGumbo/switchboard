@@ -743,3 +743,4 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - 2026-11-29: A found Jira issue's URL must be https, else the lookup is Jira unavailable, which keeps non-https links out of the external-link handler. (source: drift, user)
 - 2026-11-29: "Your Jira MCP" means the claude.ai Atlassian connector; its three read tools are the only ones allowed. (source: validation, user)
 - 2026-11-29: `claude` may be the native exe or an npm `claude.cmd` shim on Windows; the adapter runs the shim through cmd.exe with escaped arguments. (source: validation, user)
+- 2026-11-29: If saving a Jira lookup result or notifying the change listener throws, the error is logged and the key can be queued again. This is internal robustness and needs no requirement. (source: drift, user)
