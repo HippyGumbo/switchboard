@@ -44,6 +44,7 @@ const prompt = (key: string): string =>
   'acceptanceCriteria as plain text with no markup.'
 
 type ExecFailure = ExecFileException | null
+type ClaudeExecOptions = ExecFileOptions & { timeout: number; signal: AbortSignal }
 
 const exec = (file: string, args: string[], opts: ExecFileOptions) =>
   new Promise<{ error: ExecFailure; stdout: string }>((resolve) =>
@@ -63,11 +64,7 @@ const cmdQuote = (arg: string): string =>
  * Runs cmd.exe like exec, but a timeout or abort kills its whole process tree: killing cmd.exe
  * alone would leave the claude process under it running.
  */
-const execTree = (
-  file: string,
-  args: string[],
-  { timeout, signal, ...opts }: ExecFileOptions & { timeout: number; signal: AbortSignal }
-) =>
+const execTree = (file: string, args: string[], { timeout, signal, ...opts }: ClaudeExecOptions) =>
   new Promise<{ error: ExecFailure; stdout: string }>((resolve) => {
     let killed = false
     const kill = () => {
@@ -88,23 +85,31 @@ const execTree = (
 /** cmd.exe's exit code for a command it cannot find. */
 const CMD_NOT_FOUND = 9009
 
+/**
+ * On Windows execFile finds only claude.exe; an npm install puts a claude.cmd shim on PATH, which
+ * only cmd.exe can run.
+ */
+async function execClaudeShim(args: string[], opts: ClaudeExecOptions) {
+  const line = `"claude ${args.map(cmdQuote).join(' ')}"`
+  const shell = process.env.ComSpec ?? 'cmd.exe'
+  const result = await execTree(shell, ['/d', '/s', '/c', line], {
+    ...opts,
+    windowsVerbatimArguments: true
+  })
+  if (result.error?.code === CMD_NOT_FOUND) throw { code: 'ENOENT' }
+  return result
+}
+
 const runClaude: RunClaude = async (args, { timeoutMs, signal }) => {
   const opts = { timeout: timeoutMs, signal, maxBuffer: MAX_BUFFER, windowsHide: true }
   let { error, stdout } = await exec('claude', args, opts)
-  // On Windows execFile finds only claude.exe; an npm install puts a claude.cmd shim on PATH,
-  // which only cmd.exe can run.
   if (process.platform === 'win32' && error?.code === 'ENOENT') {
-    const line = `"claude ${args.map(cmdQuote).join(' ')}"`
-    ;({ error, stdout } = await execTree(
-      process.env.ComSpec ?? 'cmd.exe',
-      ['/d', '/s', '/c', line],
-      {
-        ...opts,
-        windowsVerbatimArguments: true
-      }
-    ))
-    if (error?.code === CMD_NOT_FOUND) throw { code: 'ENOENT' }
+    ;({ error, stdout } = await execClaudeShim(args, opts))
   }
+  return exitOf(error, stdout)
+}
+
+function exitOf(error: ExecFailure, stdout: string): { code: number; stdout: string } {
   if (!error) return { code: 0, stdout }
   if (error.code === 'ENOENT' || error.killed || error.name === 'AbortError') {
     throw error.code === 'ENOENT' ? error : { killed: true }
@@ -114,6 +119,8 @@ const runClaude: RunClaude = async (args, { timeoutMs, signal }) => {
 
 const unavailable = (detail: string): Result<never, IssueLookupFailure> =>
   err({ status: 'Jira unavailable', detail })
+
+type LookupOutput = z.infer<typeof lookupOutput>
 
 const describe = (error: unknown): string => {
   if (typeof error === 'object' && error !== null) {
@@ -125,7 +132,7 @@ const describe = (error: unknown): string => {
   return 'claude failed'
 }
 
-const parse = (stdout: string, key: string): Result<JiraIssue, IssueLookupFailure> => {
+const parseOutput = (stdout: string): Result<LookupOutput, IssueLookupFailure> => {
   let raw: unknown
   try {
     raw = JSON.parse(stdout)
@@ -137,7 +144,13 @@ const parse = (stdout: string, key: string): Result<JiraIssue, IssueLookupFailur
   if (outer.data.is_error) return unavailable('claude reported an error')
   const inner = lookupOutput.safeParse(outer.data.structured_output)
   if (!inner.success) return unavailable('claude output did not match the lookup schema')
-  const out = inner.data
+  return ok(inner.data)
+}
+
+const parse = (stdout: string, key: string): Result<JiraIssue, IssueLookupFailure> => {
+  const parsed = parseOutput(stdout)
+  if (!parsed.ok) return parsed
+  const out = parsed.value
   if (out.status === 'error') return unavailable(out.error || 'Jira lookup failed')
   if (out.status === 'not found') return err({ status: 'not found', detail: `${key} not found` })
   if (out.summary === undefined || out.url === undefined) {

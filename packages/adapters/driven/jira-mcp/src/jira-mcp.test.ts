@@ -102,7 +102,7 @@ describe('jira-mcp invocation', () => {
 })
 
 describe.runIf(process.platform === 'win32')('jira-mcp on Windows', () => {
-  // The shim npm's cmd-shim writes for a global install, pointed at a script that echoes its args.
+  /** The shim npm's cmd-shim writes for a global install, pointed at a script that echoes its args. */
   const shim = [
     '@ECHO off',
     'GOTO start',
@@ -116,7 +116,7 @@ describe.runIf(process.platform === 'win32')('jira-mcp on Windows', () => {
     'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\echo.mjs" %*',
     ''
   ].join('\r\n')
-  // With SB_HANG set it records its pid there and runs until killed, like a slow lookup.
+  /** With SB_HANG set it records its pid there and runs until killed, like a slow lookup. */
   const echo = `import { writeFileSync } from 'node:fs'
   if (process.env.SB_HANG) {
     writeFileSync(process.env.SB_HANG, String(process.pid))
