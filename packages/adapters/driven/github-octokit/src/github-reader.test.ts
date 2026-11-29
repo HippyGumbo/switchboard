@@ -19,7 +19,10 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 const reviewRequestedPages = fixture('search-review-requested.json') as unknown[]
 
+const isTeamsQuery = (variables: Variables): boolean => !('q' in variables || 'owner' in variables)
+
 const inboxFixture = (variables: Variables): unknown => {
+  if (isTeamsQuery(variables)) return fixture('viewer-teams.json')
   const q = String(variables.q ?? '')
   if (q.includes('author:')) return fixture('search-author.json')
   if (q.includes('review-requested:')) return reviewRequestedPages[variables.after ? 1 : 0]
@@ -57,6 +60,26 @@ function github(respond: Respond = inbox, login = 'octo', timeoutMs?: number) {
 const hitFor = (hits: SearchHit[], repo: string, number: number): SearchHit | undefined =>
   hits.find((h) => prKey(h.snapshot.ref) === prKey({ repo, number }))
 
+/** The inbox, with every searched PR's review requests replaced and the teams answer overridden. */
+const withRequests =
+  (nodes: unknown[], teams: () => Response = () => json(200, fixture('viewer-teams.json'))) =>
+  async (variables: Variables): Promise<Response> => {
+    if (isTeamsQuery(variables)) return teams()
+    const body = inboxFixture(variables) as {
+      data: { search?: { nodes: { reviewRequests: { nodes: unknown[] } }[] } }
+    }
+    for (const pr of body.data.search?.nodes ?? []) pr.reviewRequests.nodes = nodes
+    return json(200, body)
+  }
+
+const requestedAt = async (respond: Respond): Promise<string | null | undefined> => {
+  const result = await github(respond).reader.searchInbox()
+  if (!result.ok) throw new Error(result.error.reason)
+  return hitFor(result.value, 'acme/web', 7)?.snapshot.reviewRequestedAt
+}
+
+const team = (org: string, slug: string) => ({ slug, organization: { login: org } })
+
 const scenarios: Record<string, Respond> = {
   inbox,
   'rate limited': async () =>
@@ -75,7 +98,7 @@ describe('createGitHubReader', () => {
   it('searches author, review-requested and reviewed-by for the viewer only', async () => {
     const { reader, sent } = github(inbox, 'octocat')
     await reader.searchInbox()
-    const queries = [...new Set(sent.map((s) => s.variables.q))]
+    const queries = [...new Set(sent.filter((s) => 'q' in s.variables).map((s) => s.variables.q))]
     expect(queries).toEqual([
       'is:pr is:open author:octocat',
       'is:pr is:open review-requested:octocat',
@@ -162,31 +185,76 @@ describe('createGitHubReader', () => {
   })
 
   it('review request time is the latest request for the viewer or a team of theirs', async () => {
-    const body = fixture('pr-merged.json') as {
-      data: { repository: { pullRequest: { reviewRequests: { nodes: unknown[] } } } }
-    }
-    body.data.repository.pullRequest.reviewRequests.nodes = [
-      { createdAt: '2026-10-30T08:00:00Z', requestedReviewer: { login: 'octo' } },
-      {
-        createdAt: '2026-10-30T09:00:00Z',
-        requestedReviewer: { members: { nodes: [{ login: 'octopus' }, { login: 'Octo' }] } }
-      },
-      { createdAt: '2026-10-30T10:00:00Z', requestedReviewer: { login: 'carol' } },
-      { createdAt: '2026-10-30T11:00:00Z', requestedReviewer: { members: { nodes: [] } } },
-      { createdAt: '2026-10-30T12:00:00Z', requestedReviewer: null }
-    ]
-    const { reader } = github(async () => json(200, body))
-    const result = await reader.readPullRequest(githubContract.merged.ref)
-    expect(result.ok && result.value?.reviewRequestedAt).toBe('2026-10-30T09:00:00.000Z')
+    const at = await requestedAt(
+      withRequests([
+        { createdAt: '2026-10-30T09:00:00Z', requestedReviewer: { login: 'Octo' } },
+        { createdAt: '2026-10-30T09:30:00Z', requestedReviewer: team('acme', 'core') },
+        { createdAt: '2026-10-30T10:00:00Z', requestedReviewer: { login: 'carol' } },
+        { createdAt: '2026-10-30T11:00:00Z', requestedReviewer: null }
+      ])
+    )
+    expect(at).toBe('2026-10-30T09:30:00.000Z')
+  })
+
+  it('a request for a team the viewer is not in does not count', async () => {
+    const at = await requestedAt(
+      withRequests([{ createdAt: '2026-10-30T09:30:00Z', requestedReviewer: team('acme', 'web') }])
+    )
+    expect(at).toBeNull()
+  })
+
+  it('a team whose membership GitHub hides does not count', async () => {
+    const hidden = () =>
+      json(200, {
+        data: {
+          viewer: {
+            organizations: {
+              nodes: [
+                { login: 'acme', teams: { nodes: [{ slug: 'core' }] } },
+                { login: 'sso', teams: null }
+              ]
+            }
+          }
+        },
+        errors: [
+          {
+            type: 'FORBIDDEN',
+            path: ['viewer', 'organizations', 'nodes', 1, 'teams'],
+            message: 'Resource protected by organization SAML enforcement.'
+          }
+        ]
+      })
+    const at = await requestedAt(
+      withRequests(
+        [{ createdAt: '2026-10-30T09:30:00Z', requestedReviewer: team('sso', 'core') }],
+        hidden
+      )
+    )
+    expect(at).toBeNull()
+  })
+
+  it('a failed teams query still searches', async () => {
+    const failing = () =>
+      json(200, { data: null, errors: [{ type: 'INSUFFICIENT_SCOPES', message: 'read:org' }] })
+    const at = await requestedAt(
+      withRequests(
+        [
+          { createdAt: '2026-10-30T09:00:00Z', requestedReviewer: { login: 'octo' } },
+          { createdAt: '2026-10-30T09:30:00Z', requestedReviewer: team('acme', 'core') }
+        ],
+        failing
+      )
+    )
+    expect(at).toBe('2026-10-30T09:00:00.000Z')
   })
 
   it('asks only for submitted reviews and passes the viewer login', async () => {
     const { reader, sent } = github()
     await reader.searchInbox()
-    expect(sent[0]!.query).toContain(
+    expect(sent.find((s) => 'q' in s.variables)!.query).toContain(
       'reviews(last: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])'
     )
-    expect(sent[0]!.variables.login).toBe('octo')
+    expect(sent.find((s) => isTeamsQuery(s.variables))!.variables.login).toBe('octo')
   })
 
   it('keeps the rest of a search when some nodes are forbidden', async () => {
@@ -234,16 +302,14 @@ describe('createGitHubReader', () => {
     expect(wait).toBeLessThan(65_000)
   })
 
-  it('keeps the worst-case search cost under 10 points a page', async () => {
+  it('the search reads the last 100 review requests and no team members', async () => {
     const { reader, sent } = github()
     await reader.searchInbox()
+    // GitHub prices a nested connection once per parent node: Team.members under every review
+    // request of every hit made a search page cost about 8 points.
     const query = sent.find((s) => 'q' in s.variables)!.query
-    const size = (re: RegExp) => Number(query.match(re)![1])
-    // GitHub prices every nested connection at its full first/last size before running the query;
-    // Team.members under each review request dominates: hits × review requests connections.
-    const members =
-      size(/search\([^)]*first: (\d+)/) * size(/reviewRequests: timelineItems\(last: (\d+)/)
-    expect(members).toBeLessThanOrEqual(500)
+    expect(query).toMatch(/reviewRequests: timelineItems\(last: 100/)
+    expect(query).not.toContain('members(')
   })
 
   it('a primary rate limit waits for x-ratelimit-reset', async () => {

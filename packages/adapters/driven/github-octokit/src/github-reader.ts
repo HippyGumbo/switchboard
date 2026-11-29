@@ -51,7 +51,7 @@ fragment Pr on PullRequest {
       }
     }
   }
-  reviewRequests: timelineItems(last: 10, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+  reviewRequests: timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
     nodes {
       ... on ReviewRequestedEvent {
         createdAt
@@ -60,10 +60,9 @@ fragment Pr on PullRequest {
             login
           }
           ... on Team {
-            members(query: $login, first: 10) {
-              nodes {
-                login
-              }
+            slug
+            organization {
+              login
             }
           }
         }
@@ -91,7 +90,7 @@ fragment Pr on PullRequest {
   }
 }`
 
-const SEARCH_QUERY = `query ($q: String!, $after: String, $login: String!) {
+const SEARCH_QUERY = `query ($q: String!, $after: String) {
   search(type: ISSUE, query: $q, first: 50, after: $after) {
     pageInfo {
       hasNextPage
@@ -104,7 +103,7 @@ const SEARCH_QUERY = `query ($q: String!, $after: String, $login: String!) {
 }
 ${PR_FRAGMENT}`
 
-const PULL_REQUEST_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $login: String!) {
+const PULL_REQUEST_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...Pr
@@ -125,6 +124,22 @@ const OPEN_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $after
       pageInfo {
         hasNextPage
         endCursor
+      }
+    }
+  }
+}`
+
+/** The viewer's teams, read once per search instead of Team.members under every review request. */
+const VIEWER_TEAMS_QUERY = `query ($login: String!) {
+  viewer {
+    organizations(first: 100) {
+      nodes {
+        login
+        teams(first: 100, userLogins: [$login]) {
+          nodes {
+            slug
+          }
+        }
       }
     }
   }
@@ -158,7 +173,7 @@ interface PrNode {
   forcePushes: Nodes<{ createdAt: string }>
   reviewRequests: Nodes<{
     createdAt: string
-    requestedReviewer: { login?: string; members?: Nodes<{ login: string }> } | null
+    requestedReviewer: { login?: string; slug?: string; organization?: { login: string } } | null
   }>
   reviews: Nodes<{ submittedAt: string | null }>
   changesRequested: Nodes<{ id: string; submittedAt: string; author: { login: string } | null }>
@@ -190,16 +205,21 @@ const iso = (time: string): string => new Date(time).toISOString()
 const isoOrNull = (time: string | null | undefined): string | null => (time ? iso(time) : null)
 const loginOf = (actor: { login: string } | null): string => actor?.login ?? 'ghost'
 
+/** The viewer's login and teams (`org/slug`, lower case) that review requests are matched against. */
+interface Viewer {
+  login: string
+  teams: ReadonlySet<string>
+}
+
 /** The latest review request for the viewer or one of the viewer's teams. */
-function viewerRequestedAt(pr: PrNode, viewer: string): string | null {
+function viewerRequestedAt(pr: PrNode, viewer: Viewer): string | null {
   const isViewer = ({ requestedReviewer: r }: PrNode['reviewRequests']['nodes'][number]) =>
-    [r?.login, ...(r?.members?.nodes.map((m) => m.login) ?? [])].some(
-      (login) => login?.toLowerCase() === viewer.toLowerCase()
-    )
+    r?.login?.toLowerCase() === viewer.login.toLowerCase() ||
+    viewer.teams.has(`${r?.organization?.login}/${r?.slug}`.toLowerCase())
   return isoOrNull(pr.reviewRequests.nodes.filter(isViewer).at(-1)?.createdAt)
 }
 
-function toSnapshot(pr: PrNode, viewer: string): PullRequestSnapshot {
+function toSnapshot(pr: PrNode, viewer: Viewer): PullRequestSnapshot {
   const commit = pr.commits.nodes[0]?.commit
   const pushes = [commit?.committedDate, pr.forcePushes.nodes[0]?.createdAt]
     .filter((t): t is string => t !== undefined)
@@ -305,19 +325,35 @@ export function createGitHubReader(
     }
   }
 
+  /** Teams the token can't read (an error, or a null org) don't count; they never fail a search. */
+  async function readTeams(): Promise<ReadonlySet<string>> {
+    try {
+      const { viewer } = await query<{
+        viewer: { organizations: Nodes<{ login: string; teams: Nodes<{ slug: string }> | null }> }
+      }>(VIEWER_TEAMS_QUERY, { login: session.login })
+      return new Set(
+        viewer.organizations.nodes.flatMap((org) =>
+          (org?.teams?.nodes ?? []).map((team) => `${org.login}/${team.slug}`.toLowerCase())
+        )
+      )
+    } catch {
+      return new Set()
+    }
+  }
+
+  // The teams of the last search, so readPullRequest in the same sync matches the same way.
+  let viewer: Viewer = { login: session.login, teams: new Set() }
+
   return {
     async searchInbox() {
+      viewer = { login: session.login, teams: await readTeams() }
       const hits = new Map<string, SearchHit>()
       try {
         for (const [flag, qualifier] of SEARCHES) {
           const q = `is:pr is:open ${qualifier}:${session.login}`
-          const prs = await paged(
-            SEARCH_QUERY,
-            { q, login: session.login },
-            (d: { search: Page<PrNode> }) => d.search
-          )
+          const prs = await paged(SEARCH_QUERY, { q }, (d: { search: Page<PrNode> }) => d.search)
           for (const pr of prs) {
-            const snapshot = toSnapshot(pr, session.login)
+            const snapshot = toSnapshot(pr, viewer)
             const key = prKey(snapshot.ref)
             const membership = hits.get(key)?.membership ?? {
               author: false,
@@ -338,9 +374,9 @@ export function createGitHubReader(
       try {
         const { repository } = await query<{
           repository: { pullRequest: PrNode | null } | null
-        }>(PULL_REQUEST_QUERY, { owner, name, number: ref.number, login: session.login })
+        }>(PULL_REQUEST_QUERY, { owner, name, number: ref.number })
         const pr = repository?.pullRequest
-        return ok(pr ? toSnapshot(pr, session.login) : null)
+        return ok(pr ? toSnapshot(pr, viewer) : null)
       } catch (error) {
         return isNotFound(error) ? ok(null) : err(failureOf(error))
       }

@@ -1,0 +1,22 @@
+{
+  "data": {
+    "viewer": {
+      "organizations": {
+        "nodes": [
+          {
+            "login": "acme",
+            "teams": {
+              "nodes": [{ "slug": "core" }]
+            }
+          },
+          {
+            "login": "globex",
+            "teams": {
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}
