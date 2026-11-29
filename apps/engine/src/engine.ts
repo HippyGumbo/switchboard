@@ -19,7 +19,8 @@ import {
   createLinkIssues,
   createSyncGitHub,
   type GitHubReader,
-  type IssueTracker
+  type IssueTracker,
+  type SyncOutcome
 } from '@sb/tracking'
 import { createCatchUp, type CatchUpJob } from './catch-up'
 import { createEventBus, type EventHandler } from './event-bus'
@@ -127,14 +128,18 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const inboxChanged = () => api?.broadcast({ type: 'inbox.changed' })
   // Replaced after a "gh token rejected" sync once the gh check passes again for the same account.
   let reader = opts.githubReader(github.value)
-  const recheckGitHub = async () => {
+  /** True when the reader now has a token for the starting account. */
+  const recheckGitHub = async (): Promise<boolean> => {
     const check = await opts.checkGitHub()
-    if (check.ok && check.value.login === login) reader = opts.githubReader(check.value)
-    else
-      logger.warn(
-        'gh recheck failed',
-        check.ok ? { login: check.value.login } : { reason: check.error }
-      )
+    if (check.ok && check.value.login === login) {
+      reader = opts.githubReader(check.value)
+      return true
+    }
+    logger.warn(
+      'gh recheck failed',
+      check.ok ? { login: check.value.login } : { reason: check.error }
+    )
+    return false
   }
   const syncGitHub = createSyncGitHub({
     reader: {
@@ -157,8 +162,11 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const getInbox = createGetInbox({ repository, cache, clock: systemClock })
   const poller = createGitHubPoller({
     sync: async () => {
-      if (syncGitHub.status().failure === 'gh token rejected') await recheckGitHub()
-      const outcome = await syncGitHub.run()
+      // The old token is known to be rejected, so without a new one the status stays as it is.
+      const outcome: SyncOutcome =
+        syncGitHub.status().failure === 'gh token rejected' && !(await recheckGitHub())
+          ? { ok: false, failure: { reason: 'gh token rejected' } }
+          : await syncGitHub.run()
       await bus.deliverPending()
       linkIssues.queueDue()
       return outcome

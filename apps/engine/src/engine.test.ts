@@ -394,12 +394,14 @@ describe('engine', () => {
   it.each([
     ['logged in again as the same account', ok(session), null],
     ['logged out', err('gh not logged in' as const), 'gh token rejected'],
+    ['unreachable', err('unreachable' as const), 'gh token rejected'],
     ['logged in as another account', ok({ ...session, login: 'hubber' }), 'gh token rejected']
   ] as const)('a rejected token recovers after the gh recheck: %s', async (_, recheck, failure) => {
     const rejected = createFakeGitHubReader()
     rejected.fail.searchInbox = { reason: 'gh token rejected' }
     const readers = [rejected]
-    const searches = () => rejected.calls.filter((c) => c.method === 'searchInbox').length
+    const caughtUpAt = async (): Promise<string | null> =>
+      JSON.parse((await getHealth()).text).lastCatchUpAt
     let made = 0
     await startOk({
       checkGitHub: checkSequence(ok(session), recheck),
@@ -412,14 +414,18 @@ describe('engine', () => {
       }
     })
     await untilInbox((i) => i.sync.failure === 'gh token rejected')
+    let before: string | null = null
+    while (before === null) before = await caughtUpAt()
+    // The network is down now too: a sync on the old token would report GitHub unreachable.
+    rejected.fail.searchInbox = { reason: 'GitHub unreachable' }
 
     channel.emit({ type: 'resume' })
-    const inbox =
-      failure === null
-        ? await untilInbox((i) => i.sync.failure === null && i.pullRequests.length === 1)
-        : (await until(() => searches() === 2), await untilInbox((i) => !i.sync.running))
+    let after = before
+    while (after === before) after = (await caughtUpAt())!
+    const inbox = await getInbox()
 
     expect(inbox.sync.failure).toBe(failure)
+    if (failure === null) expect(inbox.pullRequests).toHaveLength(1)
     if (recheck.ok && recheck.value.login !== session.login) expect(made).toBe(1)
     expect(channel.sent.some((m) => m.type === 'gh-auth-failed')).toBe(false)
   })
