@@ -92,7 +92,8 @@ export function InboxTable(props: {
     columns,
     data,
     getRowId: (pr) => `${pr.repo}#${pr.number}`,
-    getRowCanExpand: (row) => row.original.jira?.status === 'found'
+    getRowCanExpand: (row) => row.original.jira?.status === 'found',
+    autoResetExpanded: false
   })
   const width = columns.length
 

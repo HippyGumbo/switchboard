@@ -251,6 +251,18 @@ describe('InboxScreen', () => {
     expect(screen.queryByText('Given a leak Then it is fixed')).toBeNull()
   })
 
+  it('an expanded row stays expanded as the clock ticks', async () => {
+    renderInbox(inbox())
+    await screen.findByText('Fix leak')
+    const row = rowOf('Fix leak')
+    fireEvent.click(row)
+    await act(async () => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    screen.getByText('Given a leak Then it is fixed')
+  })
+
   it('a linked issue without AC shows No acceptance criteria', async () => {
     renderInbox(inbox())
     await screen.findByText('Tidy docs')
