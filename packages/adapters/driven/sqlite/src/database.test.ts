@@ -28,7 +28,7 @@ describe('database', () => {
 
   it('applies pending migrations', () => {
     migrate(db, migrationsFolder)
-    expect(schemaVersion(db)).toBe(1)
+    expect(schemaVersion(db)).toBe(2)
     expect(tableNames()).toContain('outbox')
   })
 
@@ -39,18 +39,18 @@ describe('database', () => {
     )
     migrate(db, migrationsFolder)
     expect(query<{ n: number }>('select count(*) as n from outbox')).toEqual([{ n: 1 }])
-    expect(schemaVersion(db)).toBe(1)
+    expect(schemaVersion(db)).toBe(2)
   })
 
   it('failed migration keeps previous schema version', () => {
     migrate(db, migrationsFolder)
     expect(() => migrate(db, brokenMigrations)).toThrow(/CREATE TABLE `broken`/)
-    expect(schemaVersion(db)).toBe(1)
+    expect(schemaVersion(db)).toBe(2)
   })
 
-  it('creates only the outbox table', () => {
+  it('creates the outbox, pull_requests and jira_cache tables', () => {
     migrate(db, migrationsFolder)
-    expect(tableNames()).toEqual(['outbox'])
+    expect(tableNames()).toEqual(['jira_cache', 'outbox', 'pull_requests'])
   })
 
   it('loads better-sqlite3 in plain Node', () => {
@@ -74,7 +74,7 @@ describe('database', () => {
 
   function tableNames(): string[] {
     return query<{ name: string }>(
-      "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name <> '__drizzle_migrations'"
+      "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name <> '__drizzle_migrations' order by name"
     ).map((row) => row.name)
   }
 })

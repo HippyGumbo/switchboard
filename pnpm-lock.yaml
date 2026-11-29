@@ -347,6 +347,9 @@ importers:
       '@sb/kernel':
         specifier: workspace:*
         version: link:../../../kernel
+      '@sb/tracking':
+        specifier: workspace:*
+        version: link:../../../contexts/tracking
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
