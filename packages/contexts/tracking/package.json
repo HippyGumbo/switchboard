@@ -1,0 +1,20 @@
+{
+  "name": "@sb/tracking",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sb/kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "@sb/config": "workspace:*",
+    "@types/node": "^24.19.4"
+  }
+}
