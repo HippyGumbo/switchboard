@@ -60,6 +60,7 @@ export function useEngineStatus(
         timer = setTimeout(connect, Math.min(1_000 * 2 ** retries++, 30_000))
       }
       unsubscribe = client.subscribe((e) => {
+        if (e.type !== 'engine.health') return
         shown = true
         retries = 0
         show({ kind: 'connected', health: e.health })

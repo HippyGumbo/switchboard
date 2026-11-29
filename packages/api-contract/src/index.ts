@@ -1,4 +1,5 @@
 export * from './health'
+export * from './inbox'
 export * from './wire-events'
 export * from './engine-ipc'
 export * from './connection-state'

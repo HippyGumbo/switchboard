@@ -104,7 +104,15 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   login = github.value.login
 
   const token = randomBytes(32).toString('hex')
-  const server = await startHttpApi({ token, getHealth: health, logger })
+  const server = await startHttpApi({
+    token,
+    getHealth: health,
+    getInbox: () => ({
+      pullRequests: [],
+      sync: { lastSyncedAt: null, running: false, failure: null }
+    }),
+    logger
+  })
   api = server
   writeFileSync(connectionFile, JSON.stringify({ port: server.port, token }), {
     mode: 0o600

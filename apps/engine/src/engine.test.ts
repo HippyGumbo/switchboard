@@ -275,6 +275,7 @@ describe('engine', () => {
     expect(statuses).toEqual([200])
     const event = events!.events[0]!
     expect(event.type).toBe('engine.health')
+    if (event.type !== 'engine.health') throw new Error('unexpected event')
     expect(event.health.lastCatchUpAt).not.toBeNull()
   })
 

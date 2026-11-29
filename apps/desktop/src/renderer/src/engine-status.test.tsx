@@ -45,6 +45,7 @@ function fakeClients(getHealth: () => Promise<Health> = () => Promise.resolve(he
     made.push(entry)
     return {
       getHealth,
+      getInbox: () => Promise.reject(new Error('unused')),
       subscribe: (onEvent, onClose) => {
         entry.subscribes++
         entry.emit = onEvent

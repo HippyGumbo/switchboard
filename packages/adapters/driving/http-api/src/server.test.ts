@@ -2,7 +2,7 @@ import { request } from 'node:http'
 import { connect } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HealthSchema, type Health, type WireEvent } from '@sb/api-contract'
+import { HealthSchema, type Health, type InboxResponse, type WireEvent } from '@sb/api-contract'
 import type { Logger } from '@sb/kernel'
 import { startHttpApi, type HttpApi } from './index'
 
@@ -15,12 +15,17 @@ const health: Health = {
   lastCatchUpAt: null
 }
 
+const inbox: InboxResponse = {
+  pullRequests: [],
+  sync: { lastSyncedAt: null, running: false, failure: null }
+}
+
 const logger: Logger = { info: () => {}, warn: () => {}, error: () => {} }
 
 const started: HttpApi[] = []
 
 const start = async () => {
-  const api = await startHttpApi({ token, getHealth: () => health, logger })
+  const api = await startHttpApi({ token, getHealth: () => health, getInbox: () => inbox, logger })
   started.push(api)
   return api
 }
@@ -145,6 +150,30 @@ describe('startHttpApi', () => {
     })
     expect(res.status).toBe(200)
     expect(HealthSchema.parse(await res.json())).toEqual(health)
+  })
+
+  it('GET /inbox returns getInbox() with the token', async () => {
+    const api = await start()
+    const res = await fetch(`http://127.0.0.1:${api.port}/inbox`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual(inbox)
+  })
+
+  it('GET /inbox without the token → 401', async () => {
+    const api = await start()
+    const res = await fetch(`http://127.0.0.1:${api.port}/inbox`)
+    expect(res.status).toBe(401)
+  })
+
+  it('GET /inbox with a non-localhost Host → 403', async () => {
+    const api = await start()
+    const status = await rawStatus(api.port, '/inbox', {
+      Host: `evil.com:${api.port}`,
+      Authorization: `Bearer ${token}`
+    })
+    expect(status).toBe(403)
   })
 
   it('OPTIONS preflight without token → 204 with CORS headers', async () => {

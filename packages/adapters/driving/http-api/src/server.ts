@@ -8,8 +8,10 @@ import { cors } from 'hono/cors'
 import {
   EVENTS_PATH,
   HEALTH_PATH,
+  INBOX_PATH,
   WireEventSchema,
   type Health,
+  type InboxResponse,
   type WireEvent
 } from '@sb/api-contract'
 import type { Logger } from '@sb/kernel'
@@ -35,6 +37,7 @@ function matches(value: string | undefined, expected: string): boolean {
 export async function startHttpApi(opts: {
   token: string
   getHealth: () => Health
+  getInbox: () => InboxResponse
   logger: Logger
 }): Promise<HttpApi> {
   let port = 0
@@ -53,6 +56,7 @@ export async function startHttpApi(opts: {
     await next()
   })
   app.get(HEALTH_PATH, (c) => c.json(opts.getHealth()))
+  app.get(INBOX_PATH, (c) => c.json(opts.getInbox()))
   app.get(
     EVENTS_PATH,
     upgradeWebSocket(() => ({}))
