@@ -1,8 +1,8 @@
 # SB-1.2 GitHub and Jira sync — Spec
 
 - **Status:** Approved
-- **Version:** 1
-- **Updated:** 2026-11-28
+- **Version:** 2
+- **Updated:** 2026-11-29
 - **Sources:**
   - [Switchboard: Project Design](https://claude.ai/artifact/3PLRU7pSFm4igfdVx8rUHb) — E1, SB-1.2; Engine components (GitHub sync, Jira lookup); Revised entity model
   - [docs/architecture.md](../../architecture.md) — Domain model (Work Tracking); System components; Repo structure; Data flow and IPC
@@ -129,6 +129,8 @@ Scenario: AC-003.4 Read only
 
 Each sync stores, per PR, its repo, number, title, URL, author login, draft flag, state (open, merged, closed), base and head branch, head SHA, role, CI state, stack position, last activity and the time it was merged or closed.
 
+GitHub exposes no reliable push time, so a PR's push time is the later of its head commit's commit time and its latest force push. Its review time is its latest submitted review; a pending draft review does not count.
+
 **Acceptance:**
 
 ```gherkin
@@ -159,6 +161,17 @@ Scenario: AC-004.4 Data survives a restart
   Given synced PRs
   When the engine restarts
   Then the inbox serves the stored PRs before the first sync of the new launch finishes
+
+Scenario: AC-004.5 Push time approximates with commit and force-push times
+  Given a PR whose head commit was committed at 10:00 and force-pushed at 10:20
+  When a sync runs
+  Then its push time is 10:20
+  But with no force push its push time is 10:00
+
+Scenario: AC-004.6 A pending draft review does not count
+  Given a PR with a submitted review at 10:00 and your pending draft review started later
+  When a sync runs
+  Then its review time is 10:00
 ```
 
 ### R-005: Stack position
@@ -236,7 +249,7 @@ Scenario: AC-006.5 Missed changes collapse to one event per kind
 
 ### R-007: Events in order
 
-Events from one sync pass are committed in ascending order of the GitHub time each change happened: request time, push time, review submission time, or merge or close time.
+Events from one sync pass are committed in ascending order of the GitHub time each change happened: request time, push time, review submission time, or merge or close time. The request time is the time of the latest review request for you or for a team you belong to; requests for other reviewers do not count.
 
 **Acceptance:**
 
@@ -250,6 +263,11 @@ Scenario: AC-007.2 Event time is the GitHub time
   Given an emitted event
   When its occurredAt is read
   Then it is the GitHub time of the change, not the time of the sync
+
+Scenario: AC-007.3 Request time is your request
+  Given a PR where your review was requested at 09:00, a team of yours at 09:30 and another reviewer at 10:00
+  When a sync emits ReviewRequested
+  Then its occurredAt is 09:30
 ```
 
 ### R-008: Leaving the inbox
@@ -276,11 +294,17 @@ Scenario: AC-008.3 Leaving removes a PR at once
   When the request is removed and a sync runs
   Then the PR no longer appears in the inbox
   And no event is emitted for it
+
+Scenario: AC-008.4 A PR GitHub no longer shows is removed
+  Given a stored open PR that no longer matches any membership search
+  When the follow-up read finds it deleted or no longer visible to you
+  Then it is removed from the inbox without an event
+  And the sync still succeeds
 ```
 
 ### R-009: Sync failures
 
-A failed sync leaves the stored data as it is and is reported in the sync status. The engine keeps running and keeps polling.
+A failed sync leaves the stored data as it is and is reported in the sync status. The engine keeps running and keeps polling. A PR GitHub refuses to return inside an otherwise successful query (for example, from an organization whose SAML SSO the token isn't authorized for) is skipped; it does not fail the query.
 
 **Acceptance:**
 
@@ -302,6 +326,23 @@ Scenario: AC-009.2 Rate limit waits for reset
   Given a sync rate-limited with a reset time R
   When the next sync is scheduled
   Then it does not start before R
+
+Scenario Outline: AC-009.5 Reset time
+  Given a rate-limited response with headers <headers>
+  When its reset time is read
+  Then it is <reset>
+
+  Examples:
+    | headers                                                              | reset                         |
+    | retry-after: 60, x-ratelimit-remaining: 4000, x-ratelimit-reset: T   | 60 s from now                 |
+    | x-ratelimit-remaining: 0, x-ratelimit-reset: T                       | T                             |
+    | none of these                                                        | none (the normal poll applies) |
+
+Scenario: AC-009.6 A PR GitHub refuses is skipped
+  Given a search where GitHub returns most PRs but refuses one with a node-level error
+  When the sync runs
+  Then the returned PRs are stored and the sync succeeds
+  And a query-level error still fails the sync (AC-009.4)
 
 Scenario: AC-009.3 Recovery clears the failure
   Given the sync status shows a failure
@@ -341,7 +382,7 @@ Scenario: AC-010.2 Changed link follows the PR
 
 ### R-011: Jira lookup
 
-The jira-mcp adapter implements `IssueTracker` with a headless `claude -p` call that uses your Jira MCP and returns JSON. The engine validates the JSON. A lookup returns the issue key, summary, URL and acceptance criteria. The AC comes from a field named Acceptance Criteria if the issue has one, else from the description section headed Acceptance Criteria, else it is empty. It is returned as plain text.
+The jira-mcp adapter implements `IssueTracker` with a headless `claude -p` call that uses the claude.ai Atlassian connector (its `getAccessibleAtlassianResources`, `getJiraIssue` and `searchJiraIssuesUsingJql` tools) and returns JSON. The engine validates the JSON, and a found issue's URL must be an absolute `https:` URL. `claude` may be the native `claude.exe` or, on Windows, an npm `claude.cmd` shim. A lookup returns the issue key, summary, URL and acceptance criteria. The AC comes from a field named Acceptance Criteria if the issue has one, else from the description section headed Acceptance Criteria, else it is empty. It is returned as plain text.
 
 **Acceptance:**
 
@@ -380,11 +421,26 @@ Scenario: AC-011.5 Lookups are read only
   Given the claude -p invocation
   When its allowed tools are inspected
   Then it can only read from Jira
+
+Scenario Outline: AC-011.6 Issue URL must be https
+  Given a lookup that reports the issue found with URL "<url>"
+  When the output is validated
+  Then the link has status "Jira unavailable"
+
+  Examples:
+    | url                                     |
+    | acme.atlassian.net/browse/ABC-1         |
+    | http://acme.atlassian.net/browse/ABC-1  |
+
+Scenario: AC-011.7 npm install on Windows
+  Given Windows with only an npm `claude.cmd` shim on PATH
+  When a lookup runs
+  Then claude receives every argument unchanged and the lookup succeeds
 ```
 
 ### R-012: Jira cache
 
-Jira data is cached per issue key and shared by every PR linked to that key. A successful lookup is refreshed when it is older than 24 h. A failed lookup is retried after 15 min.
+Jira data is cached per issue key and shared by every PR linked to that key. Only open or recently closed PRs, the ones the inbox shows, queue lookups. A successful lookup is refreshed when it is older than 24 h. A failed lookup is retried after 15 min.
 
 **Acceptance:**
 
@@ -419,6 +475,11 @@ Scenario: AC-012.6 Cache survives a restart
   Given cached Jira data
   When the engine restarts
   Then the cached data is served without a new lookup until it is due
+
+Scenario: AC-012.7 Only shown PRs drive lookups
+  Given a key linked only from a PR closed more than 24 h ago
+  When the next sync finishes
+  Then no lookup for that key is queued
 ```
 
 ### R-013: Inbox API
@@ -497,6 +558,12 @@ Scenario: AC-014.7 Empty tab
   Given a tab with no PRs
   When it is shown
   Then it shows "Nothing here"
+
+Scenario: AC-014.8 Loading and load failure
+  Given the engine is running and the inbox has not loaded yet
+  When the window is shown
+  Then it shows "Loading inbox…"
+  But if GET /inbox fails before any data arrives it shows "Couldn’t load the inbox"
 ```
 
 ### R-015: Inbox row
@@ -634,7 +701,7 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - TypeScript strict, `~6.0`; Prettier style per AGENTS.md; packages named `@sb/<name>`.
 - New packages: `@sb/tracking` (`packages/contexts/tracking`), `@sb/github-poller` (`packages/adapters/driving/github-poller`) and `@sb/jira-mcp` (`packages/adapters/driven/jira-mcp`). `github-octokit` gains the `GitHubReader` implementation, and `sqlite` gains the `PullRequestRepository` and Jira cache tables and migrations. Each new package has a README.md and a CLAUDE.md stub.
 - GitHub: github.com only, Octokit GraphQL, using the token from the SB-1.1 login check. Poll interval 60 s.
-- Jira: `claude` on PATH with your Jira MCP. A lookup times out after 120 s. One lookup at a time.
+- Jira: `claude` (native `claude.exe`, or an npm `claude.cmd` shim on Windows) on PATH, signed in to claude.ai with the Atlassian connector. A lookup times out after 120 s. One lookup at a time.
 - Time values: recently closed 24 h; Jira refresh 24 h; Jira failure retry 15 min.
 - The architecture's dependency rules apply to every new package.
 - Tests follow the architecture's three layers. The `GitHubReader` and `IssueTracker` contract tests run against the in-memory fake and the real adapter: GitHub against recorded GraphQL responses, Jira against recorded `claude -p` output.
@@ -667,3 +734,12 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - 2026-11-28: When the engine runs, the inbox replaces the SB-1.1 status view. The login and schema version move to the inbox footer, so SB-1.1 AC-016.2 still holds. (source: assumption, approved)
 - 2026-11-28: A sync is all or nothing. If any query fails, nothing from that sync is stored. (source: assumption, approved)
 - 2026-11-28: A stored open PR that no longer matches the searches is read once more, to tell whether it was merged or closed or you dropped out. This one read is outside the search queries and is not used for freshness. (source: assumption, approved)
+- 2026-11-29: Push time is the later of the head commit's commit time and the latest force push, because GitHub GraphQL has no reliable push time (`pushedDate` is deprecated). (source: validation, user)
+- 2026-11-29: Review time ignores pending draft reviews, and ReviewRequested's time is the latest request for you or a team of yours. Both fix validation findings against AC-004.3 and AC-007.2. (source: validation)
+- 2026-11-29: A PR GitHub refuses inside a successful query (a node-level GraphQL error such as SAML SSO) is skipped instead of failing the sync; AC-009.4 still covers query-level failures. A rate limit waits for `retry-after` first, and uses `x-ratelimit-reset` only when the remaining quota is 0. (source: validation)
+- 2026-11-29: A stored PR GitHub no longer shows (deleted or access revoked) is removed without an event, and the sync succeeds. (source: drift, user)
+- 2026-11-29: Only open or recently closed PRs queue Jira lookups. (source: drift, user)
+- 2026-11-29: Before inbox data arrives the window shows "Loading inbox…", or "Couldn’t load the inbox" if the request fails. (source: drift, user)
+- 2026-11-29: A found Jira issue's URL must be https, else the lookup is Jira unavailable, which keeps non-https links out of the external-link handler. (source: drift, user)
+- 2026-11-29: "Your Jira MCP" means the claude.ai Atlassian connector; its three read tools are the only ones allowed. (source: validation, user)
+- 2026-11-29: `claude` may be the native exe or an npm `claude.cmd` shim on Windows; the adapter runs the shim through cmd.exe with escaped arguments. (source: validation, user)
