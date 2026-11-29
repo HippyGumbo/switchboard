@@ -1,7 +1,7 @@
 # SB-1.2 GitHub and Jira sync — Spec
 
 - **Status:** Approved
-- **Version:** 2
+- **Version:** 3
 - **Updated:** 2026-11-29
 - **Sources:**
   - [Switchboard: Project Design](https://claude.ai/artifact/3PLRU7pSFm4igfdVx8rUHb) — E1, SB-1.2; Engine components (GitHub sync, Jira lookup); Revised entity model
@@ -245,11 +245,17 @@ Scenario: AC-006.5 Missed changes collapse to one event per kind
   Given a PR that received three pushes while the engine was not running
   When the catch-up sync runs
   Then it emits one PullRequestPushed whose new SHA is the latest head
+
+Scenario: AC-006.6 Only a newer changes-requested review emits
+  Given a stored PR whose latest changes-requested review is r2, submitted at 10:10, after r1 at 10:00
+  When r2 is dismissed and a sync finds r1 as the latest changes-requested review
+  Then no ChangesRequested is emitted
+  But a changes-requested review r3 submitted at 10:20 emits ChangesRequested for r3 at the next sync
 ```
 
 ### R-007: Events in order
 
-Events from one sync pass are committed in ascending order of the GitHub time each change happened: request time, push time, review submission time, or merge or close time. The request time is the time of the latest review request for you or for a team you belong to; requests for other reviewers do not count.
+Events from one sync pass are committed in ascending order of the GitHub time each change happened: request time, push time, review submission time, or merge or close time. The request time is the time of the latest review request for you or for a team you belong to; requests for other reviewers do not count. Only the PR's last 100 review requests are searched, and only teams whose membership GitHub lets the token read count. When no matching request is found, the request time is the time of the sync.
 
 **Acceptance:**
 
@@ -268,6 +274,17 @@ Scenario: AC-007.3 Request time is your request
   Given a PR where your review was requested at 09:00, a team of yours at 09:30 and another reviewer at 10:00
   When a sync emits ReviewRequested
   Then its occurredAt is 09:30
+
+Scenario Outline: AC-007.4 Request time falls back to the sync time
+  Given a PR where your review is requested and <case>
+  When a sync at 11:00 emits ReviewRequested
+  Then its occurredAt is <time>
+
+  Examples:
+    | case                                                                     | time  |
+    | your request at 09:00 is followed by 100 requests for other reviewers    | 11:00 |
+    | only a team of yours was requested, at 09:30, and GitHub hides that team's membership from the token | 11:00 |
+    | your request at 09:00 is followed by 99 requests for other reviewers     | 09:00 |
 ```
 
 ### R-008: Leaving the inbox
@@ -304,7 +321,7 @@ Scenario: AC-008.4 A PR GitHub no longer shows is removed
 
 ### R-009: Sync failures
 
-A failed sync leaves the stored data as it is and is reported in the sync status. The engine keeps running and keeps polling. A PR GitHub refuses to return inside an otherwise successful query (for example, from an organization whose SAML SSO the token isn't authorized for) is skipped; it does not fail the query.
+A failed sync leaves the stored data as it is and is reported in the sync status. The engine keeps running and keeps polling. After a sync fails with "gh token rejected", the engine runs the gh login check again before each following sync and, if it succeeds for the same account, syncs with the new token. A PR GitHub refuses to return inside an otherwise successful query (for example, from an organization whose SAML SSO the token isn't authorized for) is skipped; it does not fail the query.
 
 **Acceptance:**
 
@@ -348,6 +365,18 @@ Scenario: AC-009.3 Recovery clears the failure
   Given the sync status shows a failure
   When a later sync succeeds
   Then the sync status shows no failure and the new last-synced time
+
+Scenario Outline: AC-009.7 A rejected token recovers without restart
+  Given the engine started as account "octocat" and the last sync failed with "gh token rejected"
+  When <gh state> and the next sync is due
+  Then <outcome>
+  And the engine does not exit or restart
+
+  Examples:
+    | gh state                                        | outcome                                                                     |
+    | gh is logged in again as "octocat"              | the gh check runs before the sync, the sync uses the new token and succeeds |
+    | gh is logged out, not installed or unreachable  | the sync status still shows "gh token rejected"                             |
+    | gh is logged in as another account "hubber"     | the sync status still shows "gh token rejected"                             |
 
 Scenario: AC-009.4 Partial results are not applied
   Given a sync where one of its queries fails
@@ -744,3 +773,6 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - 2026-11-29: "Your Jira MCP" means the claude.ai Atlassian connector; its three read tools are the only ones allowed. (source: validation, user)
 - 2026-11-29: `claude` may be the native exe or an npm `claude.cmd` shim on Windows; the adapter runs the shim through cmd.exe with escaped arguments. (source: validation, user)
 - 2026-11-29: If saving a Jira lookup result or notifying the change listener throws, the error is logged and the key can be queued again. This is internal robustness and needs no requirement. (source: drift, user)
+- 2026-11-29 (v3): ChangesRequested fires only for a review submitted after the stored latest one, so dismissing the newest review doesn't announce an older one again (AC-006.6). This fixes a validation finding against AC-006.1. (source: validation, user)
+- 2026-11-29 (v3): The request time searches the PR's last 100 review requests and only the teams whose membership the token can read. A team that can't be read doesn't fail the sync (as in AC-009.6), and when no request matches, the time is the sync time (AC-007.4). This replaces the 10-request bound, which the GraphQL cost fix made unnecessary. (source: validation, user)
+- 2026-11-29 (v3): After "gh token rejected", the gh check runs before each following sync. If the check fails or finds another account, the status stays "gh token rejected" until gh is back on the original account or Switchboard restarts, which keeps the footer login, the inbox and the events tied to one identity (AC-009.7). (source: validation, user)
