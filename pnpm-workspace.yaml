@@ -7,3 +7,6 @@ packages:
 allowBuilds:
   esbuild: true
   electron-winstaller: false
+permissions:
+  '@tanstack/react-table':
+    skills: false
