@@ -39,22 +39,28 @@ export function createLinkIssues(deps: {
   async function drain(): Promise<void> {
     while (!stopped && queue.length > 0) {
       const key = queue.shift()!
-      const result = await tracker.lookup(key, controller.signal)
-      pending.delete(key)
-      if (stopped) return
-      if (!result.ok) {
-        const { status, detail } = result.error
-        logger.warn('jira lookup failed', { key, status, detail })
-      }
-      cache.save(
-        recordLookup(
-          cache.get(key),
-          key,
-          result.ok ? result : { ok: false, error: result.error.status },
-          clock.now()
+      try {
+        const result = await tracker.lookup(key, controller.signal)
+        if (stopped) return
+        if (!result.ok) {
+          const { status, detail } = result.error
+          logger.warn('jira lookup failed', { key, status, detail })
+        }
+        cache.save(
+          recordLookup(
+            cache.get(key),
+            key,
+            result.ok ? result : { ok: false, error: result.error.status },
+            clock.now()
+          )
         )
-      )
-      onChange()
+        onChange()
+      } catch (error) {
+        // A throwing cache or listener must not kill the worker or leave the key stuck in pending.
+        logger.error('jira lookup could not be recorded', { key, error: String(error) })
+      } finally {
+        pending.delete(key)
+      }
     }
   }
 

@@ -55,7 +55,16 @@
             "reviewRequests": {
               "nodes": [
                 {
-                  "createdAt": "2026-11-01T09:05:00Z"
+                  "createdAt": "2026-11-01T09:05:00Z",
+                  "requestedReviewer": {
+                    "login": "octo"
+                  }
+                },
+                {
+                  "createdAt": "2026-11-01T10:00:00Z",
+                  "requestedReviewer": {
+                    "login": "carol"
+                  }
                 }
               ]
             },

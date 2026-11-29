@@ -51,14 +51,26 @@ fragment Pr on PullRequest {
       }
     }
   }
-  reviewRequests: timelineItems(last: 1, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+  reviewRequests: timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
     nodes {
       ... on ReviewRequestedEvent {
         createdAt
+        requestedReviewer {
+          ... on User {
+            login
+          }
+          ... on Team {
+            members(query: $login, first: 10) {
+              nodes {
+                login
+              }
+            }
+          }
+        }
       }
     }
   }
-  reviews(last: 1) {
+  reviews(last: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
     nodes {
       submittedAt
     }
@@ -79,7 +91,7 @@ fragment Pr on PullRequest {
   }
 }`
 
-const SEARCH_QUERY = `query ($q: String!, $after: String) {
+const SEARCH_QUERY = `query ($q: String!, $after: String, $login: String!) {
   search(type: ISSUE, query: $q, first: 50, after: $after) {
     pageInfo {
       hasNextPage
@@ -92,7 +104,7 @@ const SEARCH_QUERY = `query ($q: String!, $after: String) {
 }
 ${PR_FRAGMENT}`
 
-const PULL_REQUEST_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+const PULL_REQUEST_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $login: String!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...Pr
@@ -122,7 +134,8 @@ interface Nodes<T> {
   nodes: T[]
 }
 
-interface Page<T> extends Nodes<T> {
+interface Page<T> {
+  nodes: (T | null)[]
   pageInfo: { hasNextPage: boolean; endCursor: string | null }
 }
 
@@ -143,7 +156,10 @@ interface PrNode {
   headRefOid: string
   commits: Nodes<{ commit: { committedDate: string; statusCheckRollup: { state: string } | null } }>
   forcePushes: Nodes<{ createdAt: string }>
-  reviewRequests: Nodes<{ createdAt: string }>
+  reviewRequests: Nodes<{
+    createdAt: string
+    requestedReviewer: { login?: string; members?: Nodes<{ login: string }> } | null
+  }>
   reviews: Nodes<{ submittedAt: string | null }>
   changesRequested: Nodes<{ id: string; submittedAt: string; author: { login: string } | null }>
   comments: Nodes<{ createdAt: string }>
@@ -174,7 +190,16 @@ const iso = (time: string): string => new Date(time).toISOString()
 const isoOrNull = (time: string | null | undefined): string | null => (time ? iso(time) : null)
 const loginOf = (actor: { login: string } | null): string => actor?.login ?? 'ghost'
 
-function toSnapshot(pr: PrNode): PullRequestSnapshot {
+/** The latest review request for the viewer or one of the viewer's teams. */
+function viewerRequestedAt(pr: PrNode, viewer: string): string | null {
+  const isViewer = ({ requestedReviewer: r }: PrNode['reviewRequests']['nodes'][number]) =>
+    [r?.login, ...(r?.members?.nodes.map((m) => m.login) ?? [])].some(
+      (login) => login?.toLowerCase() === viewer.toLowerCase()
+    )
+  return isoOrNull(pr.reviewRequests.nodes.filter(isViewer).at(-1)?.createdAt)
+}
+
+function toSnapshot(pr: PrNode, viewer: string): PullRequestSnapshot {
   const commit = pr.commits.nodes[0]?.commit
   const pushes = [commit?.committedDate, pr.forcePushes.nodes[0]?.createdAt]
     .filter((t): t is string => t !== undefined)
@@ -196,7 +221,7 @@ function toSnapshot(pr: PrNode): PullRequestSnapshot {
     lastPushAt: pushes.reduce((latest, t) => (t > latest ? t : latest)),
     lastReviewAt: isoOrNull(pr.reviews.nodes[0]?.submittedAt),
     lastCommentAt: isoOrNull(pr.comments.nodes[0]?.createdAt),
-    reviewRequestedAt: isoOrNull(pr.reviewRequests.nodes[0]?.createdAt),
+    reviewRequestedAt: viewerRequestedAt(pr, viewer),
     latestChangesRequested: changes
       ? {
           reviewId: changes.id,
@@ -212,14 +237,16 @@ interface OctokitFailure {
   status?: unknown
   headers?: Record<string, string | undefined>
   response?: { headers?: Record<string, string | undefined> }
-  errors?: { type?: string }[]
+  errors?: { type?: string; path?: unknown[] }[]
 }
 
 function retryAtOf(headers: Record<string, string | undefined>): string | undefined {
-  const reset = headers['x-ratelimit-reset']
-  if (reset !== undefined) return new Date(Number(reset) * 1000).toISOString()
   const after = headers['retry-after']
   if (after !== undefined) return new Date(Date.now() + Number(after) * 1000).toISOString()
+  const reset = headers['x-ratelimit-reset']
+  if (reset !== undefined && headers['x-ratelimit-remaining'] === '0') {
+    return new Date(Number(reset) * 1000).toISOString()
+  }
   return undefined
 }
 
@@ -248,11 +275,20 @@ export function createGitHubReader(
   opts: { timeoutMs?: number } = {}
 ): GitHubReader {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const query = <T>(document: string, variables: Record<string, unknown>): Promise<T> =>
-    session.octokit.graphql<T>(document, {
-      ...variables,
-      request: { signal: AbortSignal.timeout(timeoutMs) }
-    })
+  const query = async <T>(document: string, variables: Record<string, unknown>): Promise<T> => {
+    try {
+      return await session.octokit.graphql<T>(document, {
+        ...variables,
+        request: { signal: AbortSignal.timeout(timeoutMs) }
+      })
+    } catch (error) {
+      // Errors that all carry a path are node-level (e.g. a PR in an org whose SAML SSO the
+      // token isn't authorized for); GitHub nulls those nodes and still returns the rest.
+      const { name, data, errors } = error as { name?: string; data?: T | null } & OctokitFailure
+      if (name === 'GraphqlResponseError' && data && errors?.every((e) => e.path)) return data
+      throw error
+    }
+  }
 
   async function paged<T, D>(
     document: string,
@@ -263,7 +299,7 @@ export function createGitHubReader(
     let after: string | null = null
     for (;;) {
       const page: Page<T> = pageOf(await query<D>(document, { ...variables, after }))
-      found.push(...page.nodes)
+      found.push(...page.nodes.filter((node) => node !== null))
       if (!page.pageInfo.hasNextPage) return found
       after = page.pageInfo.endCursor
     }
@@ -275,9 +311,13 @@ export function createGitHubReader(
       try {
         for (const [flag, qualifier] of SEARCHES) {
           const q = `is:pr is:open ${qualifier}:${session.login}`
-          const prs = await paged(SEARCH_QUERY, { q }, (d: { search: Page<PrNode> }) => d.search)
+          const prs = await paged(
+            SEARCH_QUERY,
+            { q, login: session.login },
+            (d: { search: Page<PrNode> }) => d.search
+          )
           for (const pr of prs) {
-            const snapshot = toSnapshot(pr)
+            const snapshot = toSnapshot(pr, session.login)
             const key = prKey(snapshot.ref)
             const membership = hits.get(key)?.membership ?? {
               author: false,
@@ -298,9 +338,9 @@ export function createGitHubReader(
       try {
         const { repository } = await query<{
           repository: { pullRequest: PrNode | null } | null
-        }>(PULL_REQUEST_QUERY, { owner, name, number: ref.number })
+        }>(PULL_REQUEST_QUERY, { owner, name, number: ref.number, login: session.login })
         const pr = repository?.pullRequest
-        return ok(pr ? toSnapshot(pr) : null)
+        return ok(pr ? toSnapshot(pr, session.login) : null)
       } catch (error) {
         return isNotFound(error) ? ok(null) : err(failureOf(error))
       }

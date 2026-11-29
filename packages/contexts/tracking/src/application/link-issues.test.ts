@@ -117,6 +117,25 @@ describe('LinkIssues', () => {
     }
   )
 
+  it('a cache that throws is logged and the key can be queued again', async () => {
+    const t = setup({ 'ABC-1': issue('ABC-1') })
+    t.seed('ABC-1')
+    const save = t.store.cache.save
+    t.store.cache.save = () => {
+      throw new Error('disk full')
+    }
+    t.linkIssues.queueDue()
+    await t.linkIssues.idle()
+    expect(t.logger.error).toHaveBeenCalledWith('jira lookup could not be recorded', {
+      key: 'ABC-1',
+      error: 'Error: disk full'
+    })
+    t.store.cache.save = save
+    t.linkIssues.queueDue()
+    await t.linkIssues.idle()
+    expect(t.link('ABC-1')).toMatchObject({ status: 'found' })
+  })
+
   it('runs one lookup at a time', async () => {
     const t = setup({ 'ABC-1': issue('ABC-1'), 'ABC-2': issue('ABC-2'), 'ABC-3': issue('ABC-3') })
     t.seed('ABC-1')

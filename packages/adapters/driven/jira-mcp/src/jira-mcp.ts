@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException, type ExecFileOptions } from 'node:child_process'
 import { err, ok, type Result } from '@sb/kernel'
 import type { IssueLookupFailure, IssueTracker, JiraIssue } from '@sb/tracking'
 import { z } from 'zod'
@@ -42,22 +42,44 @@ const prompt = (key: string): string =>
   'has one, else the description section headed Acceptance Criteria, else null. Give ' +
   'acceptanceCriteria as plain text with no markup.'
 
-const runClaude: RunClaude = (args, { timeoutMs, signal }) =>
-  new Promise((resolve, reject) => {
-    execFile(
-      'claude',
-      args,
-      { timeout: timeoutMs, signal, maxBuffer: MAX_BUFFER, windowsHide: true },
-      (error, stdout) => {
-        if (!error) return resolve({ code: 0, stdout })
-        const failure = error as NodeJS.ErrnoException & { killed?: boolean }
-        if (failure.code === 'ENOENT' || failure.killed || failure.name === 'AbortError') {
-          return reject(failure.code === 'ENOENT' ? failure : { killed: true })
-        }
-        resolve({ code: typeof failure.code === 'number' ? failure.code : 1, stdout })
-      }
+type ExecFailure = ExecFileException | null
+
+const exec = (file: string, args: string[], opts: ExecFileOptions) =>
+  new Promise<{ error: ExecFailure; stdout: string }>((resolve) =>
+    execFile(file, args, { ...opts, encoding: 'utf8' }, (error, stdout) =>
+      resolve({ error, stdout })
     )
-  })
+  )
+
+/** Quotes an argument for cmd.exe: MSVCRT quoting, then ^-escapes cmd metacharacters. */
+const cmdQuote = (arg: string): string =>
+  `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(
+    /([()\][%!^"`<>&|;, *?])/g,
+    '^$1'
+  )
+
+/** cmd.exe's exit code for a command it cannot find. */
+const CMD_NOT_FOUND = 9009
+
+const runClaude: RunClaude = async (args, { timeoutMs, signal }) => {
+  const opts = { timeout: timeoutMs, signal, maxBuffer: MAX_BUFFER, windowsHide: true }
+  let { error, stdout } = await exec('claude', args, opts)
+  // On Windows execFile finds only claude.exe; an npm install puts a claude.cmd shim on PATH,
+  // which only cmd.exe can run.
+  if (process.platform === 'win32' && error?.code === 'ENOENT') {
+    const line = `"claude ${args.map(cmdQuote).join(' ')}"`
+    ;({ error, stdout } = await exec(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', line], {
+      ...opts,
+      windowsVerbatimArguments: true
+    }))
+    if (error?.code === CMD_NOT_FOUND) throw { code: 'ENOENT' }
+  }
+  if (!error) return { code: 0, stdout }
+  if (error.code === 'ENOENT' || error.killed || error.name === 'AbortError') {
+    throw error.code === 'ENOENT' ? error : { killed: true }
+  }
+  return { code: typeof error.code === 'number' ? error.code : 1, stdout }
+}
 
 const unavailable = (detail: string): Result<never, IssueLookupFailure> =>
   err({ status: 'Jira unavailable', detail })

@@ -12,7 +12,10 @@ The driven GitHub adapter. It checks the gh CLI login (`createGitHubLoginCheck`)
 - Read-only: every request is a GraphQL `query`; no mutations, no REST writes (spec AC-003.4).
 - The inbox is three searches for the viewer only: `is:pr is:open author:`, `review-requested:` and `reviewed-by:` with no repo or org qualifier. Hits are merged per PR, and every hit has at least one `Membership` flag set.
 - Every time leaves this package as `new Date(x).toISOString()`; a deleted author maps to `ghost`.
-- Failures map to `GitHubReadFailure`: 401, or 403 without rate-limit headers, is `gh token rejected`; rate-limit headers or a `RATE_LIMITED` GraphQL error is `rate limited`, with `retryAt` only when GitHub sends a reset time; anything else, including the per-request timeout (30 s by default), is `GitHub unreachable`.
+- Push time is the head commit's `committedDate` or the latest force push, whichever is later. GraphQL has no reliable push time, so this approximates it (spec R-004).
+- The review request time is the latest `ReviewRequestedEvent` (of the last 100) whose reviewer is the viewer or a team with the viewer as a member; the last review is the latest submitted one, never a pending draft.
+- A GraphQL response whose errors all carry a `path` is a partial success: the failed nodes come back null and are skipped, and the rest is used. Any error without a path fails the request.
+- Failures map to `GitHubReadFailure`: 401, or 403 without rate-limit headers, is `gh token rejected`; rate-limit headers or a `RATE_LIMITED` GraphQL error is `rate limited`. `retryAt` comes from `retry-after` first, else from `x-ratelimit-reset` when `x-ratelimit-remaining` is `0`, else is absent. Anything else, including the per-request timeout (30 s by default), is `GitHub unreachable`.
 - The gh token stays inside the Octokit instance of the `GitHubSession`.
 
 ## Key decisions

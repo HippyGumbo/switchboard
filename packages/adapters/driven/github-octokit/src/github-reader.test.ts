@@ -161,6 +161,79 @@ describe('createGitHubReader', () => {
     ])
   })
 
+  it('review request time is the latest request for the viewer or a team of theirs', async () => {
+    const body = fixture('pr-merged.json') as {
+      data: { repository: { pullRequest: { reviewRequests: { nodes: unknown[] } } } }
+    }
+    body.data.repository.pullRequest.reviewRequests.nodes = [
+      { createdAt: '2026-10-30T08:00:00Z', requestedReviewer: { login: 'octo' } },
+      {
+        createdAt: '2026-10-30T09:00:00Z',
+        requestedReviewer: { members: { nodes: [{ login: 'octopus' }, { login: 'Octo' }] } }
+      },
+      { createdAt: '2026-10-30T10:00:00Z', requestedReviewer: { login: 'carol' } },
+      { createdAt: '2026-10-30T11:00:00Z', requestedReviewer: { members: { nodes: [] } } },
+      { createdAt: '2026-10-30T12:00:00Z', requestedReviewer: null }
+    ]
+    const { reader } = github(async () => json(200, body))
+    const result = await reader.readPullRequest(githubContract.merged.ref)
+    expect(result.ok && result.value?.reviewRequestedAt).toBe('2026-10-30T09:00:00.000Z')
+  })
+
+  it('asks only for submitted reviews and passes the viewer login', async () => {
+    const { reader, sent } = github()
+    await reader.searchInbox()
+    expect(sent[0]!.query).toContain(
+      'reviews(last: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])'
+    )
+    expect(sent[0]!.variables.login).toBe('octo')
+  })
+
+  it('keeps the rest of a search when some nodes are forbidden', async () => {
+    const respond: Respond = async (variables) => {
+      const body = inboxFixture(variables) as { data: { search: { nodes: unknown[] } } }
+      if (!String(variables.q).includes('author:')) return json(200, body)
+      return json(200, {
+        data: { search: { ...body.data.search, nodes: [null, ...body.data.search.nodes] } },
+        errors: [
+          {
+            type: 'FORBIDDEN',
+            path: ['search', 'nodes', 0],
+            message: 'Resource protected by organization SAML enforcement.'
+          }
+        ]
+      })
+    }
+    const result = await github(respond).reader.searchInbox()
+    expect(result.ok && hitFor(result.value, 'acme/api', 1)?.membership.author).toBe(true)
+  })
+
+  it('a query-level error still fails the search', async () => {
+    const { reader } = github(async () =>
+      json(200, { data: null, errors: [{ type: 'INTERNAL', message: 'Something went wrong' }] })
+    )
+    expect(await reader.searchInbox()).toEqual({
+      ok: false,
+      error: { reason: 'GitHub unreachable' }
+    })
+  })
+
+  it('a secondary rate limit waits for retry-after, not the primary reset', async () => {
+    const now = Date.now()
+    const { reader } = github(async () =>
+      json(
+        403,
+        { message: 'You have exceeded a secondary rate limit.' },
+        { 'retry-after': '60', 'x-ratelimit-remaining': '4000', 'x-ratelimit-reset': '1795000000' }
+      )
+    )
+    const result = await reader.searchInbox()
+    if (result.ok || !result.error.retryAt) throw new Error('expected a retryAt')
+    const wait = Date.parse(result.error.retryAt) - now
+    expect(wait).toBeGreaterThanOrEqual(59_000)
+    expect(wait).toBeLessThan(65_000)
+  })
+
   it('maps a deleted author to ghost', async () => {
     const { reader } = github()
     const result = await reader.searchInbox()

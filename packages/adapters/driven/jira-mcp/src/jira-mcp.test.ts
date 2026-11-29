@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
 import { issueContract, describeIssueTrackerContract } from '@sb/tracking/testing'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { JIRA_READ_TOOLS, createJiraMcpTracker, type RunClaude } from './index'
 
 const fixture = (name: string): string =>
@@ -96,5 +98,52 @@ describe('jira-mcp invocation', () => {
   it('passes the abort signal to the claude process', async () => {
     const { opts, given } = await capture()
     expect(opts.signal).toBe(given)
+  })
+})
+
+describe.runIf(process.platform === 'win32')('jira-mcp on Windows', () => {
+  // The shim npm's cmd-shim writes for a global install, pointed at a script that echoes its args.
+  const shim = [
+    '@ECHO off',
+    'GOTO start',
+    ':find_dp0',
+    'SET dp0=%~dp0',
+    'EXIT /b',
+    ':start',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    'SET "_prog=node"',
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\echo.mjs" %*',
+    ''
+  ].join('\r\n')
+  const echo = `const output = { status: 'found', summary: JSON.stringify(process.argv.slice(2)),
+    url: 'https://acme.atlassian.net/browse/ABC-1' }
+  process.stdout.write(JSON.stringify({ is_error: false, structured_output: output }))`
+
+  let dir = ''
+  let path: string | undefined
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sb-claude-cmd-'))
+    writeFileSync(join(dir, 'claude.cmd'), shim)
+    writeFileSync(join(dir, 'echo.mjs'), echo)
+    path = process.env.PATH
+    process.env.PATH = [dir, dirname(process.execPath)].join(delimiter)
+  })
+  afterAll(() => {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('runs an npm claude.cmd shim with every argument intact', async () => {
+    let expected: string[] = []
+    await createJiraMcpTracker({
+      run: async (args) => {
+        expected = args
+        return { code: 0, stdout: fixture('found.json') }
+      }
+    }).lookup(issueContract.key, signal())
+    const result = await createJiraMcpTracker().lookup(issueContract.key, signal())
+    if (!result.ok) throw new Error(result.error.detail)
+    expect(JSON.parse(result.value.summary)).toEqual(expected)
   })
 })
