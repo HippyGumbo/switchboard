@@ -12,9 +12,12 @@
   "dependencies": {
     "@sb/api-contract": "workspace:*",
     "@sb/github-octokit": "workspace:*",
+    "@sb/github-poller": "workspace:*",
     "@sb/http-api": "workspace:*",
+    "@sb/jira-mcp": "workspace:*",
     "@sb/kernel": "workspace:*",
     "@sb/sqlite": "workspace:*",
+    "@sb/tracking": "workspace:*",
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {

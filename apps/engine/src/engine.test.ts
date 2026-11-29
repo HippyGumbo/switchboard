@@ -10,14 +10,22 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { EngineToMain, MainToEngine, WireEvent } from '@sb/api-contract'
+import {
+  InboxResponseSchema,
+  type EngineToMain,
+  type InboxResponse,
+  type MainToEngine,
+  type WireEvent
+} from '@sb/api-contract'
 import {
   createGitHubLoginCheck,
   type GitHubCheckFailure,
   type GitHubSession
 } from '@sb/github-octokit'
-import { err, ok, systemClock, type Result } from '@sb/kernel'
+import { err, ok, Sha, systemClock, type Result } from '@sb/kernel'
 import { createOutbox, migrate, migrationsFolder, openDatabase, type StoredEvent } from '@sb/sqlite'
+import type { GitHubReadFailure, PullRequestSnapshot, SearchHit } from '@sb/tracking'
+import { createFakeGitHubReader, createFakeIssueTracker } from '@sb/tracking/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CatchUpJob } from './catch-up'
 import { startEngine, type EngineOptions, type RunningEngine } from './engine'
@@ -77,12 +85,54 @@ function checkSequence(...results: Result<GitHubSession, GitHubCheckFailure>[]):
   return async () => results[Math.min(calls++, results.length - 1)]!
 }
 
-function healthEvents(port: number, token: string): Promise<{ events: WireEvent[] }> {
+function wireEvents(
+  port: number,
+  token: string,
+  type: WireEvent['type']
+): Promise<{ events: WireEvent[] }> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/events?token=${token}`)
   sockets.push(ws)
   const received = { events: [] as WireEvent[] }
-  ws.addEventListener('message', (e) => received.events.push(JSON.parse(String(e.data))))
+  ws.addEventListener('message', (e) => {
+    const event: WireEvent = JSON.parse(String(e.data))
+    if (event.type === type) received.events.push(event)
+  })
   return new Promise((resolve) => ws.addEventListener('open', () => resolve(received)))
+}
+
+function healthEvents(port: number, token: string): Promise<{ events: WireEvent[] }> {
+  return wireEvents(port, token, 'engine.health')
+}
+
+function snapshot(
+  number: number,
+  overrides: Partial<PullRequestSnapshot> = {}
+): PullRequestSnapshot {
+  return {
+    ref: { repo: 'acme/api', number },
+    title: `SB-${number} Add thing`,
+    body: '',
+    url: `https://github.com/acme/api/pull/${number}`,
+    author: 'octocat',
+    isDraft: false,
+    state: 'open',
+    baseRef: 'main',
+    headRef: `feat/${number}`,
+    isCrossRepository: false,
+    headSha: Sha('a1'),
+    ciState: 'passing',
+    lastPushAt: '2026-11-01T09:00:00.000Z',
+    lastReviewAt: null,
+    lastCommentAt: null,
+    reviewRequestedAt: null,
+    latestChangesRequested: null,
+    closedAt: null,
+    ...overrides
+  }
+}
+
+function hit(snap: PullRequestSnapshot): SearchHit {
+  return { snapshot: snap, membership: { author: true, reviewRequested: false, reviewedBy: false } }
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -113,6 +163,8 @@ async function start(overrides: Partial<EngineOptions> = {}) {
     channel,
     checkGitHub: checkSequence(ok(session)),
     waker: fakeWaker,
+    githubReader: () => createFakeGitHubReader(),
+    issueTracker: createFakeIssueTracker(),
     ...overrides
   })
   if (result.ok) engines.push(result.engine)
@@ -139,6 +191,29 @@ async function getHealth(): Promise<{ status: number; text: string }> {
   return { status: res.status, text: await res.text() }
 }
 
+async function getInbox(): Promise<InboxResponse> {
+  const { port, token } = ready()
+  const res = await fetch(`http://127.0.0.1:${port}/inbox`, {
+    headers: { Authorization: `Bearer ${token}` }
+  })
+  expect(res.status).toBe(200)
+  return InboxResponseSchema.parse(await res.json())
+}
+
+async function untilInbox(condition: (inbox: InboxResponse) => boolean): Promise<InboxResponse> {
+  for (;;) {
+    const inbox = await getInbox()
+    if (condition(inbox)) return inbox
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+async function relaunch(overrides: Partial<EngineOptions> = {}): Promise<RunningEngine> {
+  await Promise.all(engines.splice(0).map((engine) => engine.stop()))
+  channel = fakeChannel()
+  return startOk(overrides)
+}
+
 describe('engine', () => {
   it('runs in plain Node', () => {
     expect(process.versions.electron).toBeUndefined()
@@ -148,7 +223,7 @@ describe('engine', () => {
     await startOk()
 
     expect(existsSync(join(dataDir, 'switchboard.db'))).toBe(true)
-    expect(JSON.parse((await getHealth()).text).db).toEqual({ status: 'ok', schemaVersion: 1 })
+    expect(JSON.parse((await getHealth()).text).db).toEqual({ status: 'ok', schemaVersion: 2 })
   })
 
   it('migration failure throws before any ready message', async () => {
@@ -314,6 +389,138 @@ describe('engine', () => {
     await until(() => received.length === 1)
 
     expect(received[0]).toMatchObject({ type: 'test.leftover', payload: { n: 1 } })
+  })
+
+  it('github sync runs as a catch-up job on start and on resume', async () => {
+    const reader = createFakeGitHubReader()
+    const searches = () => reader.calls.filter((c) => c.method === 'searchInbox').length
+    await startOk({ githubReader: () => reader })
+    await until(() => searches() === 1)
+
+    channel.emit({ type: 'resume' })
+    await until(() => searches() === 2)
+
+    expect(searches()).toBe(2)
+  })
+
+  it('GET /inbox returns the synced PRs and sync status', async () => {
+    const issue = {
+      key: 'SB-1',
+      summary: 'Thing',
+      url: 'https://example.atlassian.net/browse/SB-1',
+      acceptanceCriteria: null
+    }
+    await startOk({
+      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1))] }),
+      issueTracker: createFakeIssueTracker({ 'SB-1': issue })
+    })
+
+    const inbox = await untilInbox((i) => i.pullRequests[0]?.jira?.status === 'found')
+
+    expect(inbox.pullRequests).toHaveLength(1)
+    expect(inbox.pullRequests[0]).toMatchObject({
+      repo: 'acme/api',
+      number: 1,
+      jira: { status: 'found', key: 'SB-1', summary: 'Thing', url: issue.url }
+    })
+    expect(inbox.sync.lastSyncedAt).not.toBeNull()
+    expect(inbox.sync).toMatchObject({ running: false, failure: null })
+  })
+
+  it('serves stored PRs before the first sync of a new launch', async () => {
+    await startOk({
+      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1))] })
+    })
+    await untilInbox((i) => i.pullRequests.length === 1)
+    const hanging = createFakeGitHubReader()
+    let release: (result: Result<SearchHit[], GitHubReadFailure>) => void = () => {}
+    hanging.searchInbox = () => new Promise((resolve) => (release = resolve))
+
+    await relaunch({ githubReader: () => hanging })
+    try {
+      const inbox = await getInbox()
+
+      expect(inbox.pullRequests.map((pr) => pr.number)).toEqual([1])
+      expect(inbox.sync.running).toBe(true)
+    } finally {
+      release(err({ reason: 'GitHub unreachable' }))
+    }
+  })
+
+  it('subscribers receive missed events in GitHub time order', async () => {
+    await startOk({
+      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1)), hit(snapshot(2))] })
+    })
+    await untilInbox((i) => i.pullRequests.length === 2)
+    const pushed = snapshot(1, {
+      headSha: Sha('a2'),
+      lastPushAt: '2026-11-02T10:00:00.000Z',
+      latestChangesRequested: {
+        reviewId: 'r1',
+        reviewer: 'alice',
+        submittedAt: '2026-11-02T10:10:00.000Z'
+      }
+    })
+    const closed = snapshot(2, { state: 'closed', closedAt: '2026-11-02T10:05:00.000Z' })
+    const reader = createFakeGitHubReader({
+      hits: [hit(pushed)],
+      pullRequests: new Map([['acme/api#2', closed]])
+    })
+    const received: string[] = []
+
+    await relaunch({
+      githubReader: () => reader,
+      subscribers: [(event) => void received.push(event.type)]
+    })
+    await until(() => received.length === 3)
+
+    expect(received).toEqual(['PullRequestPushed', 'PullRequestClosed', 'ChangesRequested'])
+  })
+
+  it('a failing sync keeps serving and reports the reason', async () => {
+    const reader = createFakeGitHubReader()
+    reader.fail.searchInbox = { reason: 'gh token rejected' }
+    await startOk({ githubReader: () => reader })
+
+    const inbox = await untilInbox((i) => i.sync.failure !== null)
+
+    expect(inbox.sync.failure).toBe('gh token rejected')
+    expect(channel.sent.some((m) => m.type === 'gh-auth-failed')).toBe(false)
+  })
+
+  it('a failing Jira lookup leaves GitHub sync unaffected', async () => {
+    await startOk({
+      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1))] }),
+      issueTracker: createFakeIssueTracker({
+        'SB-1': { status: 'Jira unavailable', detail: 'down' }
+      })
+    })
+
+    const inbox = await untilInbox((i) => i.pullRequests[0]?.jira?.status === 'Jira unavailable')
+
+    expect(inbox.sync.failure).toBeNull()
+    expect(inbox.sync.lastSyncedAt).not.toBeNull()
+  })
+
+  it('sync and lookups broadcast inbox.changed', async () => {
+    const tracker = createFakeIssueTracker()
+    let open: () => void = () => {}
+    tracker.gate = new Promise((resolve) => (open = resolve))
+    await startOk({
+      githubReader: () => createFakeGitHubReader({ hits: [hit(snapshot(1))] }),
+      issueTracker: tracker
+    })
+    const { port, token } = ready()
+    const changes = await wireEvents(port, token, 'inbox.changed')
+    await until(() => tracker.calls.length === 1)
+
+    channel.emit({ type: 'resume' })
+    await until(() => changes.events.length >= 1)
+    const afterSync = changes.events.length
+    open()
+    await until(() => changes.events.length > afterSync)
+
+    expect(tracker.calls).toEqual(['SB-1'])
   })
 
   it('production main registers no catch-up jobs', () => {

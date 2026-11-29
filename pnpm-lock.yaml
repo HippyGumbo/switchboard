@@ -297,15 +297,24 @@ importers:
       '@sb/github-octokit':
         specifier: workspace:*
         version: link:../../packages/adapters/driven/github-octokit
+      '@sb/github-poller':
+        specifier: workspace:*
+        version: link:../../packages/adapters/driving/github-poller
       '@sb/http-api':
         specifier: workspace:*
         version: link:../../packages/adapters/driving/http-api
+      '@sb/jira-mcp':
+        specifier: workspace:*
+        version: link:../../packages/adapters/driven/jira-mcp
       '@sb/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       '@sb/sqlite':
         specifier: workspace:*
         version: link:../../packages/adapters/driven/sqlite
+      '@sb/tracking':
+        specifier: workspace:*
+        version: link:../../packages/contexts/tracking
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
