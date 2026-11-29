@@ -57,24 +57,35 @@ export function createFakeGitHubReader(init: Partial<FakeGitHubWorld> = {}): Fak
 
 export interface FakeIssueTracker extends IssueTracker {
   calls: string[]
+  signals: AbortSignal[]
   maxConcurrent: number
   gate?: Promise<void>
 }
 
-/** An IssueTracker over fixed answers; an unknown key is not found. Each lookup awaits `gate` if set. */
+/**
+ * An IssueTracker over fixed answers; an unknown key is not found. Each lookup awaits `gate` if
+ * set, and an aborted lookup settles at once as Jira unavailable.
+ */
 export function createFakeIssueTracker(
   issues: Record<string, JiraIssue | IssueLookupFailure> = {}
 ): FakeIssueTracker {
   let inFlight = 0
   const tracker: FakeIssueTracker = {
     calls: [],
+    signals: [],
     maxConcurrent: 0,
-    async lookup(key: string) {
+    async lookup(key: string, signal: AbortSignal) {
       tracker.calls.push(key)
+      tracker.signals.push(signal)
       inFlight++
       tracker.maxConcurrent = Math.max(tracker.maxConcurrent, inFlight)
-      await tracker.gate
+      const aborted = new Promise<void>((resolve) => {
+        if (signal.aborted) resolve()
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      await Promise.race([tracker.gate, aborted])
       inFlight--
+      if (signal.aborted) return err({ status: 'Jira unavailable', detail: 'lookup aborted' })
       const answer = issues[key]
       if (!answer) return err({ status: 'not found', detail: `${key} does not exist` })
       return 'status' in answer ? err(answer) : ok(answer)
