@@ -1,6 +1,12 @@
 import { Sha, type Clock, type Logger } from '@sb/kernel'
 import { describe, expect, it, vi } from 'vitest'
-import { jiraLinkFor, observe, type JiraCacheEntry, type JiraIssue } from '../index'
+import {
+  jiraLinkFor,
+  observe,
+  type JiraCacheEntry,
+  type JiraIssue,
+  type PullRequest
+} from '../index'
 import { createFakeIssueTracker, createFakeStore } from '../testing'
 import { createLinkIssues } from './link-issues'
 
@@ -34,7 +40,7 @@ function setup(issues: Parameters<typeof createFakeIssueTracker>[0] = {}) {
     onChange
   })
   let number = 0
-  const seed = (jiraKey: string | null) => {
+  const seed = (jiraKey: string | null, overrides: Partial<PullRequest> = {}) => {
     number++
     const { pr } = observe(
       undefined,
@@ -65,7 +71,7 @@ function setup(issues: Parameters<typeof createFakeIssueTracker>[0] = {}) {
       },
       T
     )
-    store.repository.commitSync({ upserts: [{ ...pr, jiraKey }], removals: [] }, [])
+    store.repository.commitSync({ upserts: [{ ...pr, jiraKey, ...overrides }], removals: [] }, [])
   }
   const gate = () => {
     let open!: () => void
@@ -194,6 +200,21 @@ describe('LinkIssues', () => {
     t.linkIssues.queueDue()
     await t.linkIssues.idle()
     expect(t.tracker.calls).toEqual(['ABC-1'])
+  })
+
+  it('only open or recently closed PRs drive lookups', async () => {
+    const t = setup({ 'ABC-1': issue('ABC-1'), 'ABC-2': issue('ABC-2') })
+    t.seed('ABC-1', {
+      state: 'merged',
+      closedAt: new Date(T.getTime() - 24 * HOUR).toISOString()
+    })
+    t.seed('ABC-2', {
+      state: 'closed',
+      closedAt: new Date(T.getTime() - 23 * HOUR).toISOString()
+    })
+    t.linkIssues.queueDue()
+    await t.linkIssues.idle()
+    expect(t.tracker.calls).toEqual(['ABC-2'])
   })
 
   it('stop aborts the lookup in flight and saves nothing', async () => {

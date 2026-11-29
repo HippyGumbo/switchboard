@@ -9,7 +9,7 @@ import { useInbox } from './use-inbox'
 /** The connected window: the inbox in one tab per role, and a footer with sync status. */
 export function InboxScreen(props: { client: ApiClient; health: Health }): JSX.Element {
   const { client, health } = props
-  const { data } = useInbox(client)
+  const { data, isError } = useInbox(client)
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
@@ -17,7 +17,7 @@ export function InboxScreen(props: { client: ApiClient; health: Health }): JSX.E
     return () => clearInterval(timer)
   }, [])
 
-  if (data === undefined) return <p>Loading inbox…</p>
+  if (data === undefined) return <p>{isError ? 'Couldn’t load the inbox' : 'Loading inbox…'}</p>
   const tabs = TABS.map((tab) => ({ tab, ...tabRows(data.pullRequests, tab) }))
 
   return (

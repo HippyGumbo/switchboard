@@ -1,11 +1,15 @@
 import type { Clock, Logger } from '@sb/kernel'
 import { isLookupDue, recordLookup } from '../domain/jira'
+import { isRecentlyClosed } from '../domain/pull-request'
 import type { IssueTracker } from '../ports/issue-tracker'
 import type { JiraCache } from '../ports/jira-cache'
 import type { PullRequestRepository } from '../ports/pull-request-repository'
 
 export interface LinkIssues {
-  /** Queues a lookup for every distinct jiraKey of stored PRs that isLookupDue and is not already queued. */
+  /**
+   * Queues a lookup for every distinct jiraKey of open or recently closed PRs that isLookupDue and
+   * is not already queued.
+   */
   queueDue(): void
   /** Resolves when the queue is empty and nothing is in flight. */
   idle(): Promise<void>
@@ -58,7 +62,12 @@ export function createLinkIssues(deps: {
     queueDue() {
       if (stopped) return
       const now = clock.now()
-      const keys = new Set(repository.all().flatMap((pr) => (pr.jiraKey ? [pr.jiraKey] : [])))
+      const keys = new Set(
+        repository
+          .all()
+          .filter((pr) => pr.state === 'open' || isRecentlyClosed(pr, now))
+          .flatMap((pr) => (pr.jiraKey ? [pr.jiraKey] : []))
+      )
       for (const key of keys) {
         if (pending.has(key) || !isLookupDue(cache.get(key), now)) continue
         pending.add(key)

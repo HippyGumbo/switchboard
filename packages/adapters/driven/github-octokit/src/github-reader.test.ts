@@ -167,6 +167,23 @@ describe('createGitHubReader', () => {
     expect(result.ok && hitFor(result.value, 'other/lib', 3)?.snapshot.author).toBe('ghost')
   })
 
+  it('reads a deleted or inaccessible PR as null', async () => {
+    const { reader } = github(async () =>
+      json(200, {
+        data: { repository: null },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            path: ['repository'],
+            message: "Could not resolve to a Repository with the name 'acme/gone'."
+          }
+        ]
+      })
+    )
+    const result = await reader.readPullRequest({ repo: 'acme/gone', number: 1 })
+    expect(result).toEqual({ ok: true, value: null })
+  })
+
   it('rate limit without reset headers has no retryAt', async () => {
     const { reader } = github(async () =>
       json(200, {

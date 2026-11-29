@@ -97,14 +97,14 @@ const inbox = (lastSyncedMsAgo = 42_000): InboxResponse => ({
   sync: { lastSyncedAt: ago(lastSyncedMsAgo), running: false, failure: null }
 })
 
-function renderInbox(initial: InboxResponse) {
+function renderInbox(initial: InboxResponse, getInbox?: ApiClient['getInbox']) {
   const fake: { inbox: InboxResponse; emit: (e: WireEvent) => void } = {
     inbox: initial,
     emit: () => {}
   }
   const client: ApiClient = {
     getHealth: () => Promise.reject(new Error('unused')),
-    getInbox: () => Promise.resolve(fake.inbox),
+    getInbox: getInbox ?? (() => Promise.resolve(fake.inbox)),
     subscribe: (onEvent) => {
       fake.emit = onEvent
       return () => {}
@@ -293,6 +293,14 @@ describe('InboxScreen', () => {
     await screen.findByText('Synced 10s ago')
     act(() => vi.advanceTimersByTime(20_000))
     screen.getByText('Synced 30s ago')
+  })
+
+  it('a failed load shows an error instead of loading', async () => {
+    renderInbox(inbox(), () => Promise.reject(new Error('invalid response')))
+    screen.getByText('Loading inbox…')
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    screen.getByText('Couldn’t load the inbox')
+    expect(screen.queryByText('Loading inbox…')).toBeNull()
   })
 
   it('rows render through shadcn table components', async () => {

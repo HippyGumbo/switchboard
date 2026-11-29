@@ -13,6 +13,7 @@ The driven Jira adapter. It implements the Work Tracking `IssueTracker` port (`c
 - Each lookup has a 120 s timeout and passes the caller's abort signal to the claude process.
 - `lookup` always resolves with a Result and never rejects. A missing claude, a timeout or abort, a non-zero exit, `is_error`, unparsable or invalid output, and a reported tool error are all `Jira unavailable` with a `detail`; only a missing or invisible issue is `not found`.
 - zod is the anti-corruption layer: the structured output of `claude --output-format json` (`structured_output`) is validated before it becomes a `JiraIssue`. The JSON Schema given to `--json-schema` is generated from the same zod object, as draft-07 because the CLI rejects draft 2020-12.
+- A found issue's `url` must be an absolute `https:` URL, else the lookup is `Jira unavailable`, so a bad answer never reaches the wire contract's `z.url()`.
 - Acceptance criteria are plain text, or `null` when the issue has none.
 
 ## Key decisions

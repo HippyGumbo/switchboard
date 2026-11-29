@@ -49,6 +49,15 @@ describe('jira-mcp failures', () => {
 
   it('unparsable stdout → Jira unavailable', () =>
     unavailable(async () => ({ code: 0, stdout: 'not json' })))
+
+  it.each(['acme.atlassian.net/browse/ABC-1', 'http://acme.atlassian.net/browse/ABC-1'])(
+    'found with url %s → Jira unavailable',
+    (url) => {
+      const output = { status: 'found', summary: 'Fix the session leak', url }
+      const stdout = JSON.stringify({ is_error: false, structured_output: output })
+      return unavailable(async () => ({ code: 0, stdout }))
+    }
+  )
 })
 
 describe('jira-mcp invocation', () => {

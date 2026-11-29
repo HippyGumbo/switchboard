@@ -12,6 +12,7 @@ The Work Tracking context: the PullRequest model that backs the inbox, and the e
 - `observe` is a pure function: given the stored PullRequest, a fresh observation and `now`, it returns the new PullRequest and the events that follow. No change means no events.
 - Missed intermediate changes collapse into one event carrying the latest state (three missed pushes give one `PullRequestPushed`).
 - A sync commits all its PR changes and events in one transaction (spec R-009 decision). This is the deliberate exception to one aggregate per transaction.
+- Only open or recently closed PRs, the ones the inbox shows, drive Jira lookups.
 - `./testing` is for tests only; production code must not import it.
 
 ## Key decisions

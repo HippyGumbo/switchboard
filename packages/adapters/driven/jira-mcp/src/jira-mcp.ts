@@ -22,7 +22,7 @@ const MAX_BUFFER = 10 * 1024 * 1024
 const lookupOutput = z.object({
   status: z.enum(['found', 'not found', 'error']),
   summary: z.string().optional(),
-  url: z.string().optional(),
+  url: z.url({ protocol: /^https$/ }).optional(),
   acceptanceCriteria: z.string().nullable().optional(),
   error: z.string().optional()
 })
