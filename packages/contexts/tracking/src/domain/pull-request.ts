@@ -1,5 +1,6 @@
 import type { PrRef, Sha } from '@sb/kernel'
 import type { TrackingEvent } from './events'
+import { detectJiraKey } from './jira'
 
 export type PrRole = 'author' | 'review requested' | 'reviewed'
 export type PrState = 'open' | 'merged' | 'closed'
@@ -118,7 +119,7 @@ export function observe(
     stack: obs.stack,
     lastActivityAt: lastActivityOf(s),
     closedAt: s.closedAt,
-    jiraKey: null,
+    jiraKey: detectJiraKey(s.title, s.body),
     latestChangesRequestedId: review?.reviewId ?? null
   }
 
