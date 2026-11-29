@@ -9,14 +9,16 @@
 **Tech Stack:** TypeScript ~6.0, Vitest, zod 4, `@octokit/core` GraphQL, Drizzle + better-sqlite3, Hono, `claude -p` (Claude Code 2.1), React 19, Tailwind CSS v4 (`@tailwindcss/vite`), shadcn/ui, `@tanstack/react-query`, `@tanstack/react-table`, Testing Library + jsdom.
 
 **Spec:** `docs/specs/sb-1-2-github-and-jira-sync/spec.md`
-**Spec version:** 1
+**Spec version:** 2
+
+**Revised for spec v2 (2026-11-29):** Tasks 1 to 14 were built on spec v1 and are complete (drift on HEAD 2d9d908: every criterion Met but AC-008.4). The ten criteria spec v2 added were built in 16a3ee9 and earlier tasks. Task 15 closes the two test gaps drift found; Traceability lists all v2 criteria.
 
 ## Global Constraints
 
 - TypeScript strict, `~6.0`; Prettier style per AGENTS.md (no semicolons, single quotes, no trailing commas, 100 columns); packages named `@sb/<name>`.
 - New packages: `@sb/tracking` (`packages/contexts/tracking`), `@sb/github-poller` (`packages/adapters/driving/github-poller`), `@sb/jira-mcp` (`packages/adapters/driven/jira-mcp`). `github-octokit` gains `GitHubReader`; `sqlite` gains the `PullRequestRepository` and Jira cache tables and migrations. Each new package has a `README.md` (template `docs/package-readme-template.md`) and a `CLAUDE.md` containing only `@./README.md`.
 - GitHub: github.com only, Octokit GraphQL, the token from the SB-1.1 login check (`GitHubSession.octokit`). Poll interval 60 s. Reads only.
-- Jira: `claude` on PATH with the claude.ai Atlassian connector. A lookup times out after 120 s. One lookup at a time. Read-only tools only.
+- Jira: `claude` (native `claude.exe`, or an npm `claude.cmd` shim on Windows) on PATH, signed in to claude.ai with the Atlassian connector. A lookup times out after 120 s. One lookup at a time. Only the connector's three read tools (`getAccessibleAtlassianResources`, `getJiraIssue`, `searchJiraIssuesUsingJql`).
 - Time values: recently closed 24 h; Jira refresh 24 h; Jira failure retry 15 min.
 - The architecture's dependency rules apply to every new package; the renderer imports only `@sb/api-client` and `@sb/api-contract`.
 - `GitHubReader` and `IssueTracker` contract tests run against the in-memory fake and the real adapter: GitHub against recorded GraphQL responses, Jira against recorded `claude -p` output.
@@ -168,8 +170,8 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `observe` sets `jiraKey` from `detectJiraKey` (Task 3). Until Task 3 lands, set it to `null`; Task 3 replaces that line.
 
-- [ ] **Step 1: Glossary.** Add rows (context Work Tracking): **PullRequest** (an open or recently closed GitHub PR in your inbox, keyed by PrRef; holds role, CI state, stack position, last activity and its Jira link), **PR role** (author, review requested or reviewed; author wins over review requested, which wins over reviewed), **CI state** (passing, failing, pending or none, from the head commit's check rollup), **Stack position** (`n of m` for a PR whose base is another open PR's head, or whose head is another open PR's base), **Jira link** (the Jira key detected on a PR and the cached issue it points to: waiting, found, not found or Jira unavailable), **Sync status** (last successful GitHub sync, whether one is running, and the current failure reason).
-- [ ] **Step 2: Write the failing tests** in `pull-request.test.ts`, using a `snapshot(overrides)` builder:
+- [x] **Step 1: Glossary.** Add rows (context Work Tracking): **PullRequest** (an open or recently closed GitHub PR in your inbox, keyed by PrRef; holds role, CI state, stack position, last activity and its Jira link), **PR role** (author, review requested or reviewed; author wins over review requested, which wins over reviewed), **CI state** (passing, failing, pending or none, from the head commit's check rollup), **Stack position** (`n of m` for a PR whose base is another open PR's head, or whose head is another open PR's base), **Jira link** (the Jira key detected on a PR and the cached issue it points to: waiting, found, not found or Jira unavailable), **Sync status** (last successful GitHub sync, whether one is running, and the current failure reason).
+- [x] **Step 2: Write the failing tests** in `pull-request.test.ts`, using a `snapshot(overrides)` builder:
   - `roleOf: author wins over review requested, which wins over reviewed` — `{author,reviewRequested,reviewedBy}` all true → `'author'`; `{reviewRequested,reviewedBy}` → `'review requested'`; `{reviewedBy}` → `'reviewed'`; none → `null`.
   - `last activity is the latest push, review or comment` — push 10:00, review 10:20, comment 10:10 → `'…10:20…'`; a different `title`/`body` with the same three times gives the same value.
   - `first sight emits ReviewRequested only when a request is pending` — `observe(undefined, {reviewRequested: true})` → one `ReviewRequested`; `reviewRequested: false` with a `latestChangesRequested` and a closed state → no events.
@@ -181,11 +183,11 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `three missed pushes collapse to one event with the latest head` — stored `a1`, snapshot `c3` → exactly one `PullRequestPushed` with `headSha: 'c3'`.
   - `observe stores every R-004 field` — assert the returned `pr` has `ref, title, url, author, isDraft, state, baseRef, headRef, headSha, role, ciState, stack, lastActivityAt, closedAt`.
   - `recently closed lasts 24 hours` — `closedAt` T: `isRecentlyClosed` at T+23h59m true, at T+24h false; open PR false.
-- [ ] **Step 3: Write** `package.test.ts::has the standard context shape`: assert `package.json` name `@sb/tracking`, `src/{domain,application,ports}` are directories, `src/index.ts` exists, `README.md` exists, and `CLAUDE.md` content trimmed equals `@./README.md`. Also `glossary defines the new terms`: `docs/glossary.md` has a table row for each of PullRequest, PR role, stack position and Jira link (case-insensitive).
-- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: FAIL, modules missing.
-- [ ] **Step 5: Implement** the package and `pull-request.ts`/`events.ts`. `@sb/tracking` dependencies: `@sb/kernel` only. README states: domain imports only the kernel; a sync commits all its PR changes and events in one transaction (spec R-009 decision), the deliberate exception to one aggregate per transaction; `./testing` is for tests only.
-- [ ] **Step 6: Run** `pnpm --filter @sb/tracking test` and `pnpm lint`. Expected: PASS, 0 violations.
-- [ ] **Step 7: Commit** `Add Work Tracking context with the PullRequest model`.
+- [x] **Step 3: Write** `package.test.ts::has the standard context shape`: assert `package.json` name `@sb/tracking`, `src/{domain,application,ports}` are directories, `src/index.ts` exists, `README.md` exists, and `CLAUDE.md` content trimmed equals `@./README.md`. Also `glossary defines the new terms`: `docs/glossary.md` has a table row for each of PullRequest, PR role, stack position and Jira link (case-insensitive).
+- [x] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: FAIL, modules missing.
+- [x] **Step 5: Implement** the package and `pull-request.ts`/`events.ts`. `@sb/tracking` dependencies: `@sb/kernel` only. README states: domain imports only the kernel; a sync commits all its PR changes and events in one transaction (spec R-009 decision), the deliberate exception to one aggregate per transaction; `./testing` is for tests only.
+- [x] **Step 6: Run** `pnpm --filter @sb/tracking test` and `pnpm lint`. Expected: PASS, 0 violations.
+- [x] **Step 7: Commit** `Add Work Tracking context with the PullRequest model`.
 
 ### Task 2: Stack positions
 
@@ -213,16 +215,16 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   Parent of X: the PR Y ≠ X with `!Y.isCrossRepository && Y.headRef === X.baseRef` (lowest number if several). A cross-repository PR's head is never a parent, but its base can have a parent. `index` = 1 + number of ancestors. `size` = `index` + height of the longest chain of descendants. Walks keep a visited set so a cycle ends.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `linear stack gives n of 3` — #1 `main←a`, #2 `a←b`, #3 `b←c` → #1 `{1,3}`, #2 `{2,3}`, #3 `{3,3}`.
   - `standalone PR has no position` — #4 `main←x` alone → `get(4)` undefined.
   - `branching stack counts from the bottom and the longest chain above` — #1 `main←a`; #2 `a←b`; #3 `a←c`; #4 `c←d` → #1 `{1,3}`, #2 `{2,2}`, #3 `{2,3}`, #4 `{3,3}`.
   - `a fork's head branch is not followed` — #1 `main←a` (fork, `isCrossRepository: true`), #2 `a←b` in repo → neither has a position.
   - `a branch cycle terminates` (Review Focus 4) — #1 `b←a`, #2 `a←b` → returns, each position has `1 ≤ index ≤ size`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- stack`. Expected: FAIL.
-- [ ] **Step 3: Implement** `stackPositions`; export it and `BranchPr` from `index.ts`.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `Compute PR stack positions`.
+- [x] **Step 2: Run** `pnpm --filter @sb/tracking test -- stack`. Expected: FAIL.
+- [x] **Step 3: Implement** `stackPositions`; export it and `BranchPr` from `index.ts`.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `Compute PR stack positions`.
 
 ### Task 3: Jira key detection and cache policy
 
@@ -272,17 +274,17 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   Key pattern `[A-Z][A-Z0-9_]+-\d+` with word boundaries; browse URL `https://<site>.atlassian.net/browse/<KEY>`. In the title, the earliest match of either form wins; then the first browse URL in the body; bare keys in the body are ignored. Due: no entry; or `failure` set and `now - lastAttemptAt ≥ JIRA_RETRY_MS`; or no failure and `now - lastSuccessAt ≥ JIRA_REFRESH_MS`. `jiraLinkFor`: `issue` → found; else `failure` → that status; else waiting; `key` null → null.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `detects the Jira key` — `it.each` over the four AC-010.1 rows exactly (`'ABC-123: Fix leak','' → 'ABC-123'`; `'Fix leak','See https://acme.atlassian.net/browse/OTT-42' → 'OTT-42'`; `'ABC-1 Fix leak','https://acme.atlassian.net/browse/OTT-42' → 'ABC-1'`; `'Fix leak','Uses SHA-256 and UTF-8, part of OTT-42' → null`).
   - `a changed title relinks the PR` — `observe` with stored `jiraKey: 'ABC-1'` and title `'ABC-2 Fix'` → `pr.jiraKey === 'ABC-2'`.
   - `a 23 h old success is not due; 24 h is` — `isLookupDue` false at +23h, true at +24h.
   - `a failure is due again after 15 minutes` — false at +14m59s, true at +15m.
   - `a failed refresh keeps the old issue` — `recordLookup(okEntry, 'ABC-1', err('Jira unavailable'), now)` keeps `issue`, sets `failure`; `jiraLinkFor` → `found` with the old issue.
   - `link states` — no entry → `waiting`; `not found` entry → `{status:'not found', key}`; success with `acceptanceCriteria: null` → `found` with `issue.acceptanceCriteria === null`; key null → null.
-- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- jira`. Expected: FAIL.
-- [ ] **Step 3: Implement** `jira.ts`, wire `detectJiraKey` into `observe`, export from `index.ts`.
-- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
-- [ ] **Step 5: Commit** `Detect Jira keys and add the Jira cache policy`.
+- [x] **Step 2: Run** `pnpm --filter @sb/tracking test -- jira`. Expected: FAIL.
+- [x] **Step 3: Implement** `jira.ts`, wire `detectJiraKey` into `observe`, export from `index.ts`.
+- [x] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
+- [x] **Step 5: Commit** `Detect Jira keys and add the Jira cache policy`.
 
 ### Task 4: Ports, fakes and contract suites
 
@@ -385,15 +387,15 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `githubContract.hits` has three PRs: `acme/api#1` authored, CI `passing`, in a stack; `acme/web#7` team review requested, CI `pending`, with a changes-requested review; `other/lib#3` reviewed, opened from a fork, `author` `ghost`, CI `none`. `merged` is `acme/api#2` merged; `hidden` is `acme/api#9`. The fake store `JSON.stringify`s each event before it changes anything, so an unserialisable payload throws and nothing is stored, like SQLite.
 
-- [ ] **Step 1: Write the contract suites.** Each `describe(name, …)` holds these `it`s:
+- [x] **Step 1: Write the contract suites.** Each `describe(name, …)` holds these `it`s:
   - GitHubReader: `searchInbox returns the contract hits` (deep equal, sorted by `prKey`), `readPullRequest returns a merged PR`, `readPullRequest returns null for a PR that is not visible`, `listOpenPullRequests returns every open PR's branches`, `rate limited → reason rate limited with retryAt`, `401 → gh token rejected`, `unreachable → GitHub unreachable`.
   - IssueTracker: `found → issue with plain-text AC`, `found without AC → acceptanceCriteria null`, `not found → status not found`, `MCP error → Jira unavailable`, `invalid output → Jira unavailable`. Failures carry a non-empty `detail`.
   - Repository: `two upserts of the same PrRef are one PullRequest` (AC-001.2), `commitSync applies upserts and removals and appends events in order`, `an unserialisable event rolls back the whole change`, `the Jira cache returns saved entries by key`.
-- [ ] **Step 2: Write** `fakes.test.ts`, which runs all three suites against the fakes (`make` for the fake GitHub reader builds a world from `githubContract`, with `fail` set per scenario).
-- [ ] **Step 3: Run** `pnpm --filter @sb/tracking test -- fakes`. Expected: FAIL, modules missing.
-- [ ] **Step 4: Implement** the ports and fakes.
-- [ ] **Step 5: Run** `pnpm --filter @sb/tracking test` and `pnpm lint`. Expected: PASS, 0 violations.
-- [ ] **Step 6: Commit** `Add tracking ports, fakes and contract suites`.
+- [x] **Step 2: Write** `fakes.test.ts`, which runs all three suites against the fakes (`make` for the fake GitHub reader builds a world from `githubContract`, with `fail` set per scenario).
+- [x] **Step 3: Run** `pnpm --filter @sb/tracking test -- fakes`. Expected: FAIL, modules missing.
+- [x] **Step 4: Implement** the ports and fakes.
+- [x] **Step 5: Run** `pnpm --filter @sb/tracking test` and `pnpm lint`. Expected: PASS, 0 violations.
+- [x] **Step 6: Commit** `Add tracking ports, fakes and contract suites`.
 
 ### Task 5: SyncGitHub use case
 
@@ -430,7 +432,7 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `run`: set `running`, `onChange()`. Read phase, returning the failure on the first error: `searchInbox`; `readPullRequest` for each stored PR with `state === 'open'` that is not in the hits; `listOpenPullRequests` for each repo among the hits. Then, with nothing read failing: for each hit, `observe(stored, { snapshot, role: roleOf(membership)!, reviewRequested: membership.reviewRequested, stack }, now)`; for each missing PR, a `null` or still-open snapshot → removal (no event), a merged or closed one → `observe(stored, { snapshot, role: stored.role, reviewRequested: stored.reviewRequested, stack: null }, now)`. Sort all events by `Date.parse(occurredAt)`, stable, and call `commitSync` once. Finish: on success `lastSyncedAt = now`, `failure = null`; on failure `failure = reason`, `lastSyncedAt` unchanged; `running = false`; `onChange()`. `running` resets in `finally`.
 
-- [ ] **Step 1: Write the failing tests** (fake reader + fake store, fixed clock):
+- [x] **Step 1: Write the failing tests** (fake reader + fake store, fixed clock):
   - `stores matching PRs with their role` — `it.each` over the four AC-002.1 rows as memberships (`author`; `reviewRequested`; `reviewRequested` for a team request; `reviewedBy` only) → stored `state 'open'`, role `author | review requested | review requested | reviewed`.
   - `stores PRs from any repository` — hits in `acme/api` and `other/lib` → both stored; `listOpenPullRequests` called with exactly those two repos.
   - `a PR matching no search is not stored` — the fake reader returns no hit for a PR that exists only in `pullRequests` → `all()` empty (AC-002.3: membership comes only from the three searches; the query strings are pinned in Task 8).
@@ -444,10 +446,10 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `a later success clears the failure` — AC-009.3: then success at T2 → `{ lastSyncedAt: T2, failure: null }`.
   - `running is reported and onChange fires at start and end` — `status().running` is true inside a gated `searchInbox`; `onChange` called twice per run.
   - `a retitled PR is relinked` — AC-010.2: stored `jiraKey 'ABC-1'`, hit titled `'ABC-2 …'` → stored `jiraKey 'ABC-2'`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL.
-- [ ] **Step 3: Implement** `sync-github.ts`; export from `index.ts`.
-- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
-- [ ] **Step 5: Commit** `Add SyncGitHub use case`.
+- [x] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL.
+- [x] **Step 3: Implement** `sync-github.ts`; export from `index.ts`.
+- [x] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
+- [x] **Step 5: Commit** `Add SyncGitHub use case`.
 
 ### Task 6: LinkIssues and GetInbox use cases
 
@@ -493,7 +495,7 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   One worker processes the queue serially. After each lookup: `cache.save(recordLookup(...))`, on failure `logger.warn('jira lookup failed', { key, status, detail })`, then `onChange()`.
 
-- [ ] **Step 1: Write the failing tests** in `link-issues.test.ts`:
+- [x] **Step 1: Write the failing tests** in `link-issues.test.ts`:
   - `found issue is cached and linked` — AC-011.1: tracker has `ABC-1` → after `queueDue(); await idle()`, `jiraLinkFor('ABC-1', cache.get('ABC-1'))` is `found` with key, summary, url, AC.
   - `issue without AC is linked with no AC` — AC-011.2.
   - `a failed lookup keeps the key, records the status and logs the reason` — AC-011.3: `it.each(['not found', 'Jira unavailable'])` → link `{ status, key }`, `logger.warn` called with `{ key, status, detail }`.
@@ -504,14 +506,14 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `a failure is retried after 15 minutes` — AC-012.4: fail at T; `queueDue()` at T+14m → no call; at T+15m → one call.
   - `one lookup serves every PR with the key` — AC-012.5: two PRs with `ABC-1` → `calls` `['ABC-1']`.
   - `stop aborts the lookup in flight and saves nothing` (Review Focus 5) — the gated tracker sees `signal.aborted === true` after `stop()`; `cache.get` undefined; `stop()` resolves.
-- [ ] **Step 2: Write the failing tests** in `get-inbox.test.ts`:
+- [x] **Step 2: Write the failing tests** in `get-inbox.test.ts`:
   - `recently closed lasts 24 hours` — AC-008.2: PR closed at T is in the result at T+23h59m and absent at T+24h.
   - `entries are newest last activity first` — three open PRs at 09:00, 11:00, 10:00 → order 11, 10, 09.
   - `each entry carries its Jira link` — PR with `jiraKey` and no cache entry → `{ status: 'waiting', key }`; no key → `null`.
-- [ ] **Step 3: Run** `pnpm --filter @sb/tracking test -- link-issues get-inbox`. Expected: FAIL.
-- [ ] **Step 4: Implement** both; export from `index.ts`.
-- [ ] **Step 5: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
-- [ ] **Step 6: Commit** `Add LinkIssues and GetInbox use cases`.
+- [x] **Step 3: Run** `pnpm --filter @sb/tracking test -- link-issues get-inbox`. Expected: FAIL.
+- [x] **Step 4: Implement** both; export from `index.ts`.
+- [x] **Step 5: Run** `pnpm --filter @sb/tracking test`. Expected: PASS.
+- [x] **Step 6: Commit** `Add LinkIssues and GetInbox use cases`.
 
 ### Task 7: SQLite repository, Jira cache and migration
 
@@ -535,12 +537,12 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   Tables: `pull_requests` with primary key `(repo, number)`, one column per `PullRequest` field (`stack_index`, `stack_size` nullable integers; booleans as integer mode boolean). `jira_cache` with primary key `key`, `issue` JSON text nullable, `failure`, `last_success_at`, `last_attempt_at`. `commitSync` runs inside `db.transaction`: upsert with `onConflictDoUpdate`, delete removals, `outbox.append` each event in order.
 
-- [ ] **Step 1: Write the failing test** `tracking-store.test.ts`: `describeRepositoryContract('sqlite', …)` on a temp migrated database, with `events()` reading `outbox.pending()`; plus `stored PRs and cache entries survive reopening the database` (AC-004.4, AC-012.6: commit, close, reopen, `all()` and `get()` return the same values).
-- [ ] **Step 2: Run** `pnpm --filter @sb/sqlite test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the schema and run `pnpm --filter @sb/sqlite db:generate`. Expected: a new `drizzle/0001_*.sql` creating exactly the two tables.
-- [ ] **Step 4: Implement** `tracking-store.ts`, export both factories.
-- [ ] **Step 5: Run** `pnpm --filter @sb/sqlite test`. Expected: PASS, including the updated `database.test.ts`.
-- [ ] **Step 6: Commit** `Store PullRequests and the Jira cache in SQLite`.
+- [x] **Step 1: Write the failing test** `tracking-store.test.ts`: `describeRepositoryContract('sqlite', …)` on a temp migrated database, with `events()` reading `outbox.pending()`; plus `stored PRs and cache entries survive reopening the database` (AC-004.4, AC-012.6: commit, close, reopen, `all()` and `get()` return the same values).
+- [x] **Step 2: Run** `pnpm --filter @sb/sqlite test`. Expected: FAIL.
+- [x] **Step 3: Implement** the schema and run `pnpm --filter @sb/sqlite db:generate`. Expected: a new `drizzle/0001_*.sql` creating exactly the two tables.
+- [x] **Step 4: Implement** `tracking-store.ts`, export both factories.
+- [x] **Step 5: Run** `pnpm --filter @sb/sqlite test`. Expected: PASS, including the updated `database.test.ts`.
+- [x] **Step 6: Commit** `Store PullRequests and the Jira cache in SQLite`.
 
 ### Task 8: Octokit GitHubReader
 
@@ -627,8 +629,8 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `readPullRequest`: `repository(owner, name) { pullRequest(number) { ...Pr } }`; a null repository or PR, or a `NOT_FOUND` GraphQL error → `ok(null)`. `listOpenPullRequests`: `repository { pullRequests(states: OPEN, first: 100, after) { nodes { number baseRefName headRefName isCrossRepository } pageInfo { hasNextPage endCursor } } }`. Mapping: rollup `SUCCESS` → passing, `FAILURE | ERROR` → failing, `PENDING | EXPECTED` → pending, null → none; `lastPushAt` = later of the head commit's `committedDate` and the last force push; `author` null → `'ghost'`; state `MERGED|CLOSED|OPEN` lowercased; `closedAt` = `mergedAt ?? closedAt`; all times through `new Date(x).toISOString()`. Failures: status 401, or 403 without rate-limit headers → `gh token rejected`; `x-ratelimit-remaining: 0`, `retry-after`, or GraphQL error `type: 'RATE_LIMITED'` → `rate limited` with `retryAt` from `x-ratelimit-reset` (epoch seconds) or `retry-after` (seconds from now), absent if neither header exists; anything else (network, timeout, 5xx) → `GitHub unreachable`.
 
-- [ ] **Step 1: Record the fixtures.** Capture one real search response with `gh api graphql -f query=<the search query> -F q="is:pr is:open author:<you>" -F first=1` and use it as the shape reference. Write the fixtures in that exact response shape, anonymised, encoding `githubContract`: `search-author.json`, `search-review-requested.json` (two pages, the first with `hasNextPage: true`), `search-reviewed-by.json`, `pr-merged.json`, `pr-hidden.json` (`{ data: { repository: { pullRequest: null } } }`), `repo-open-page1.json` and `repo-open-page2.json`.
-- [ ] **Step 2: Write the failing tests** in `github-reader.test.ts`, with a fake `fetch` that routes on the request body's `variables` to a fixture, records every request, and builds an Octokit with `new Octokit({ auth: 'x', request: { fetch } })`:
+- [x] **Step 1: Record the fixtures.** Capture one real search response with `gh api graphql -f query=<the search query> -F q="is:pr is:open author:<you>" -F first=1` and use it as the shape reference. Write the fixtures in that exact response shape, anonymised, encoding `githubContract`: `search-author.json`, `search-review-requested.json` (two pages, the first with `hasNextPage: true`), `search-reviewed-by.json`, `pr-merged.json`, `pr-hidden.json` (`{ data: { repository: { pullRequest: null } } }`), `repo-open-page1.json` and `repo-open-page2.json`.
+- [x] **Step 2: Write the failing tests** in `github-reader.test.ts`, with a fake `fetch` that routes on the request body's `variables` to a fixture, records every request, and builds an Octokit with `new Octokit({ auth: 'x', request: { fetch } })`:
   - `describeGitHubReaderContract('octokit', …)`: scenario `rate limited` answers 403 with `x-ratelimit-remaining: 0` and `x-ratelimit-reset: 1795000000`; `token rejected` answers 401; `unreachable` rejects with `TypeError('fetch failed')`.
   - `searches author, review-requested and reviewed-by for the viewer only` — the recorded `q` variables are exactly the three strings above with login `octocat`; none contains `involves:`, `mentions:`, `commenter:`, `assignee:`, `repo:`, `org:` or `user:`.
   - `sends only GraphQL queries` — AC-003.4: every request is `POST https://api.github.com/graphql` and every body's `query` starts with `query` and contains no `mutation`.
@@ -638,10 +640,10 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `maps a deleted author to ghost` (Review Focus 3).
   - `rate limit without reset headers has no retryAt` — 200 with GraphQL error `RATE_LIMITED` and no headers → `{ reason: 'rate limited' }`, `retryAt` undefined.
   - `times out as GitHub unreachable` — a fetch that never answers, `timeoutMs: 20`.
-- [ ] **Step 3: Run** `pnpm --filter @sb/github-octokit test`. Expected: FAIL.
-- [ ] **Step 4: Implement** `github-reader.ts`; export `createGitHubReader`. Write the package README (it implements `GitHubReader` and the login check, reads only, maps GitHub to domain types) and CLAUDE.md.
-- [ ] **Step 5: Run** `pnpm --filter @sb/github-octokit test`. Expected: PASS.
-- [ ] **Step 6: Commit** `Read the inbox from GitHub GraphQL`.
+- [x] **Step 3: Run** `pnpm --filter @sb/github-octokit test`. Expected: FAIL.
+- [x] **Step 4: Implement** `github-reader.ts`; export `createGitHubReader`. Write the package README (it implements `GitHubReader` and the login check, reads only, maps GitHub to domain types) and CLAUDE.md.
+- [x] **Step 5: Run** `pnpm --filter @sb/github-octokit test`. Expected: PASS.
+- [x] **Step 6: Commit** `Read the inbox from GitHub GraphQL`.
 
 ### Task 9: jira-mcp IssueTracker
 
@@ -678,17 +680,17 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `LOOKUP_SCHEMA` is the JSON Schema of the zod object `{ status: 'found' | 'not found' | 'error', summary?: string, url?: string, acceptanceCriteria?: string | null, error?: string }`, generated with `z.toJSONSchema`. The adapter parses stdout as Claude's JSON result, reads its structured output (the field the recorded `found.json` shows), and validates it with the zod object. Mapping: ENOENT, killed, non-zero exit, `is_error: true`, unparsable or invalid output, or `status: 'error'` → `Jira unavailable` with a `detail`; `not found` → `not found`; `found` → `ok({ key, summary, url, acceptanceCriteria: acceptanceCriteria ?? null })`.
 
-- [ ] **Step 1: Record the fixtures.** Run the exact command once against a real issue with AC, one without, and a made-up key, and save stdout as `found.json`, `found-no-ac.json`, `not-found.json`. Rewrite issue content to match `issueContract`. Hand-derive `mcp-error.json` (structured output `{ status: 'error', error: '…' }`) and `invalid.json` (structured output missing `status`) from `found.json`.
-- [ ] **Step 2: Write the failing tests** in `jira-mcp.test.ts`, with `run` replaced by a stub returning a fixture and recording its args:
+- [x] **Step 1: Record the fixtures.** Run the exact command once against a real issue with AC, one without, and a made-up key, and save stdout as `found.json`, `found-no-ac.json`, `not-found.json`. Rewrite issue content to match `issueContract`. Hand-derive `mcp-error.json` (structured output `{ status: 'error', error: '…' }`) and `invalid.json` (structured output missing `status`) from `found.json`.
+- [x] **Step 2: Write the failing tests** in `jira-mcp.test.ts`, with `run` replaced by a stub returning a fixture and recording its args:
   - `describeIssueTrackerContract('jira-mcp', …)` over the five fixtures.
   - `missing claude → Jira unavailable` (rejects `{ code: 'ENOENT' }`).
   - `timeout → Jira unavailable` (rejects `{ killed: true }`), and `uses a 120 s timeout` (`opts.timeoutMs === 120_000`).
   - `allows only read-only Jira tools` — AC-011.5: args contain `--tools` followed by `''`, `--permission-mode` followed by `dontAsk`, and `--allowedTools` followed by exactly `JIRA_READ_TOOLS.join(',')`; no tool name contains `create`, `edit`, `update`, `add`, `transition` or `delete`.
   - `passes the abort signal to the claude process` (Review Focus 5) — the stub receives the same `signal` given to `lookup`.
-- [ ] **Step 3: Run** `pnpm --filter @sb/jira-mcp test`. Expected: FAIL.
-- [ ] **Step 4: Implement** `jira-mcp.ts`, README (headless `claude -p` through the claude.ai Atlassian connector, read-only allow-list, 120 s timeout, validates output with zod as the anti-corruption layer) and CLAUDE.md.
-- [ ] **Step 5: Run** `pnpm --filter @sb/jira-mcp test`. Expected: PASS.
-- [ ] **Step 6: Commit** `Look up Jira issues through claude -p`.
+- [x] **Step 3: Run** `pnpm --filter @sb/jira-mcp test`. Expected: FAIL.
+- [x] **Step 4: Implement** `jira-mcp.ts`, README (headless `claude -p` through the claude.ai Atlassian connector, read-only allow-list, 120 s timeout, validates output with zod as the anti-corruption layer) and CLAUDE.md.
+- [x] **Step 5: Run** `pnpm --filter @sb/jira-mcp test`. Expected: PASS.
+- [x] **Step 6: Commit** `Look up Jira issues through claude -p`.
 
 ### Task 10: GitHub poller
 
@@ -722,17 +724,17 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   No sync on creation; the catch-up job makes the first. After every sync finishes, the timer is set to `max(intervalMs, retryAt − now)`, replacing any earlier timer. A sync never starts before a pending `retryAt`; a `syncNow` in that window waits for it. A thrown `sync` is logged and treated like a failure without `retryAt`.
 
-- [ ] **Step 1: Write the failing tests** with `vi.useFakeTimers()`:
+- [x] **Step 1: Write the failing tests** with `vi.useFakeTimers()`:
   - `syncs again 60 s after a sync finishes` — AC-003.1: a sync taking 5 s; the second starts at 65 s, not at 60 s.
   - `the timer restarts from a requested sync` — `syncNow()` at 30 s → next timer sync at 30 s + duration + 60 s.
   - `one sync at a time, with one follow-up` — AC-003.3: three `syncNow()` calls during a running sync → `sync` called twice in total, never concurrently.
   - `keeps polling after a failure` — `sync` returns `{ ok: false, failure: { reason: 'GitHub unreachable' } }`, then rejects → still called again at each interval.
   - `waits for the rate-limit reset` — AC-009.2: failure with `retryAt` = now + 5 min → neither the timer nor `syncNow()` starts a sync before that time; one starts at it.
   - `stop clears the timer and waits for the running sync`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/github-poller test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the poller, README (a driving adapter: timer and single flight only, no business logic) and CLAUDE.md.
-- [ ] **Step 4: Run** `pnpm --filter @sb/github-poller test`. Expected: PASS.
-- [ ] **Step 5: Commit** `Add the 60 s GitHub poller`.
+- [x] **Step 2: Run** `pnpm --filter @sb/github-poller test`. Expected: FAIL.
+- [x] **Step 3: Implement** the poller, README (a driving adapter: timer and single flight only, no business logic) and CLAUDE.md.
+- [x] **Step 4: Run** `pnpm --filter @sb/github-poller test`. Expected: PASS.
+- [x] **Step 5: Commit** `Add the 60 s GitHub poller`.
 
 ### Task 11: Inbox contract, route and client
 
@@ -793,14 +795,14 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
 - Produces: `startHttpApi` option `getInbox: () => InboxResponse`, route `GET /inbox` behind the existing auth middleware; `ApiClient.getInbox(): Promise<InboxResponse>` (parses with `InboxResponseSchema`, throws on non-2xx like `getHealth`).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `contract.test.ts`: `inbox response round-trips` (a response with one PR per Jira link status), `inbox.changed event round-trips`, `rejects an inbox PR with an unknown role`.
   - `server.test.ts`: `GET /inbox returns getInbox() with the token`, `GET /inbox without the token → 401`, `GET /inbox with a non-localhost Host → 403` (as the existing `/health` cases).
   - `client.test.ts`: `getInbox returns the parsed inbox`, `getInbox rejects on 401 with a wrong token`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/api-contract --filter @sb/http-api --filter @sb/api-client test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the schemas, route and client method.
-- [ ] **Step 4: Run** the same command and `pnpm typecheck`. Expected: PASS. (The renderer's `e.health` access breaks typecheck once the wire union grows; Task 13 Step 3 narrows it. If typecheck fails only there, narrow it now with `if (e.type !== 'engine.health') return`.)
-- [ ] **Step 5: Commit** `Add the inbox API contract, route and client`.
+- [x] **Step 2: Run** `pnpm --filter @sb/api-contract --filter @sb/http-api --filter @sb/api-client test`. Expected: FAIL.
+- [x] **Step 3: Implement** the schemas, route and client method.
+- [x] **Step 4: Run** the same command and `pnpm typecheck`. Expected: PASS. (The renderer's `e.health` access breaks typecheck once the wire union grows; Task 13 Step 3 narrows it. If typecheck fails only there, narrow it now with `if (e.type !== 'engine.health') return`.)
+- [x] **Step 5: Commit** `Add the inbox API contract, route and client`.
 
 ### Task 12: Engine wiring
 
@@ -819,8 +821,8 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   After the GitHub check succeeds, `startEngine` builds the repository and cache on the open `db` and the outbox, `createSyncGitHub`, `createLinkIssues`, `createGetInbox` and `createGitHubPoller({ sync })` where `sync = async () => { const outcome = await syncGitHub.run(); await bus.deliverPending(); linkIssues.queueDue(); return outcome }`. Both `onChange` callbacks broadcast `{ type: 'inbox.changed' }`. It registers the catch-up job `{ name: 'github-sync', run: () => poller.syncNow() }` after `opts.catchUpJobs`, and passes `getInbox: () => toInboxResponse(getInbox(), syncGitHub.status())` to `startHttpApi`. `stop` order: `poller.stop()`, `linkIssues.stop()`, `await catchingUp`, `server.close()`, remove `engine.json`, `db.close()`.
 
-- [ ] **Step 1: Update existing tests.** `start()` defaults `githubReader: () => createFakeGitHubReader()` and `issueTracker: createFakeIssueTracker()`. `healthEvents` keeps only `engine.health` events, so the existing counts hold.
-- [ ] **Step 2: Write the failing tests** in `engine.test.ts`:
+- [x] **Step 1: Update existing tests.** `start()` defaults `githubReader: () => createFakeGitHubReader()` and `issueTracker: createFakeIssueTracker()`. `healthEvents` keeps only `engine.health` events, so the existing counts hold.
+- [x] **Step 2: Write the failing tests** in `engine.test.ts`:
   - `github sync runs as a catch-up job on start and on resume` — AC-003.2: the fake reader's `searchInbox` calls go from 1 after start to 2 after `channel.emit({ type: 'resume' })`.
   - `GET /inbox returns the synced PRs and sync status` — AC-013.1: one hit with a Jira key; body passes `InboxResponseSchema`, has the PR with `jira.status` `found`, and `sync.lastSyncedAt` not null, `running` false, `failure` null.
   - `serves stored PRs before the first sync of a new launch` — AC-004.4: launch 1 syncs one hit, stop; launch 2 with a reader whose `searchInbox` never resolves → `GET /inbox` has the PR and `sync.running` true.
@@ -828,10 +830,10 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `a failing sync keeps serving and reports the reason` — AC-009.1: `fail.searchInbox = { reason: 'gh token rejected' }` → `GET /inbox` 200 with `sync.failure` `gh token rejected`; no `gh-auth-failed` message on the channel.
   - `a failing Jira lookup leaves GitHub sync unaffected` — tracker returns `Jira unavailable` → `sync.failure` null, PR `jira.status` `Jira unavailable`.
   - `sync and lookups broadcast inbox.changed` — AC-013.3: a socket receives at least one `inbox.changed` after start and another after a lookup finishes.
-- [ ] **Step 3: Run** `pnpm --filter @sb/engine test`. Expected: FAIL.
-- [ ] **Step 4: Implement** the wiring, `inbox-dto.ts` and `main.ts`.
-- [ ] **Step 5: Run** `pnpm --filter @sb/engine test`, then `pnpm --filter @sb/engine build`. Expected: PASS; `dist/main.cjs` and `dist/migrations/0001_*.sql` exist.
-- [ ] **Step 6: Commit** `Wire GitHub sync and Jira lookup into the engine`.
+- [x] **Step 3: Run** `pnpm --filter @sb/engine test`. Expected: FAIL.
+- [x] **Step 4: Implement** the wiring, `inbox-dto.ts` and `main.ts`.
+- [x] **Step 5: Run** `pnpm --filter @sb/engine test`, then `pnpm --filter @sb/engine build`. Expected: PASS; `dist/main.cjs` and `dist/migrations/0001_*.sql` exist.
+- [x] **Step 6: Commit** `Wire GitHub sync and Jira lookup into the engine`.
 
 ### Task 13: Renderer UI stack and inbox model
 
@@ -868,16 +870,16 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   `footerText`: no failure and `lastSyncedAt` null → `Syncing…`; no failure → `Synced <age> ago`; failure with `lastSyncedAt` → `Sync failing: <reason> · last synced <age> ago`; failure without → `Sync failing: <reason>`. Footer ages are `Ns` under a minute, else as `rowAge`. `jiraText`: null → `''`; waiting → `KEY`; found → `KEY Summary`; failures → `KEY · not found` / `KEY · Jira unavailable`.
 
-- [ ] **Step 1: Install the stack.** In `apps/desktop`: `pnpm add tailwindcss @tailwindcss/vite @tanstack/react-query @tanstack/react-table`; write `components.json` (style `new-york`, `tsx: true`, `rsc: false`, `tailwind.css` `src/renderer/src/index.css`, aliases `@/components`, `@/lib/utils`, `@/components/ui`); `index.css` starts with `@import 'tailwindcss';`; add the alias to the three configs; run `pnpm dlx shadcn@latest add table tabs badge`. Expected: the three components under `components/ui/`, `lib/utils.ts` with `cn`, deps added.
-- [ ] **Step 2: Write the failing tests:**
+- [x] **Step 1: Install the stack.** In `apps/desktop`: `pnpm add tailwindcss @tailwindcss/vite @tanstack/react-query @tanstack/react-table`; write `components.json` (style `new-york`, `tsx: true`, `rsc: false`, `tailwind.css` `src/renderer/src/index.css`, aliases `@/components`, `@/lib/utils`, `@/components/ui`); `index.css` starts with `@import 'tailwindcss';`; add the alias to the three configs; run `pnpm dlx shadcn@latest add table tabs badge`. Expected: the three components under `components/ui/`, `lib/utils.ts` with `cn`, deps added.
+- [x] **Step 2: Write the failing tests:**
   - `ui-stack.test.ts::renderer uses Tailwind v4, TanStack Query and TanStack Table` — `package.json` deps include `@tanstack/react-query`, `@tanstack/react-table` and `tailwindcss` with a major of 4; `index.css` contains `@import 'tailwindcss'`.
   - `inbox-model.test.ts`: `each role maps to one tab` (`it.each` over AC-014.1 rows); `tab count is open PRs only` (5 review-requested open + 1 closed → `open.length === 5`); `rows are newest last activity first`; `row age is relative` (`it.each` over AC-015.2: 30 s `<1m`, 25 min `25m`, 26 h `26h`, 3 days `3d`); `footer text` (`it.each` over AC-017.1's four rows with reason `rate limited`, 42 s and 3 min); `Jira cell text` (`it.each` over AC-015.6's four rows plus found → `ABC-123 Fix leak`).
   - `use-inbox.test.tsx`: `reads /inbox through the client and refetches on inbox.changed` — AC-018.1: with a `QueryClientProvider` and a fake client, `getInbox` called once, then a second time after the fake emits `{ type: 'inbox.changed' }`; an `engine.health` event does not refetch.
   - `engine-status.test.tsx`: existing `connected` assertions switch to `toMatchObject({ kind: 'connected', health })`; add `connected view carries the client it built`.
-- [ ] **Step 3: Run** `pnpm --filter @sb/desktop test`. Expected: FAIL.
-- [ ] **Step 4: Implement** `inbox-model.ts`, `use-inbox.ts` and the engine-status change (narrow events to `engine.health` before reading `health`).
-- [ ] **Step 5: Run** `pnpm --filter @sb/desktop test` and `pnpm --filter @sb/desktop typecheck`. Expected: PASS.
-- [ ] **Step 6: Commit** `Adopt Tailwind v4, shadcn and TanStack in the renderer`.
+- [x] **Step 3: Run** `pnpm --filter @sb/desktop test`. Expected: FAIL.
+- [x] **Step 4: Implement** `inbox-model.ts`, `use-inbox.ts` and the engine-status change (narrow events to `engine.health` before reading `health`).
+- [x] **Step 5: Run** `pnpm --filter @sb/desktop test` and `pnpm --filter @sb/desktop typecheck`. Expected: PASS.
+- [x] **Step 6: Commit** `Adopt Tailwind v4, shadcn and TanStack in the renderer`.
 
 ### Task 14: Inbox screen
 
@@ -909,7 +911,7 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 
   Layout: shadcn `Tabs` with one trigger per `TABS` entry labelled `<tab> <count>`; each panel renders `InboxTable` or `Nothing here` when both lists are empty. `InboxTable` builds a TanStack `useReactTable` (`getCoreRowModel`, `getExpandedRowModel`, `getRowCanExpand: row => row.original.jira?.status === 'found'`) and renders into shadcn `Table`/`TableRow`/`TableCell`. Cells: title as `<a href={url} target="_blank" rel="noreferrer">`, `owner/repo #number`, author, role, CI state, `index of size` or empty, `rowAge`, Jira cell (`found` → key as a link to `issue.url` followed by the summary; else `jiraText`). Draft rows get `opacity-60` and a `draft` Badge. Closed rows go under a `Recently closed` heading row, muted, with a `Merged` or `Closed` Badge. An expandable row has `tabIndex={0}` and `aria-expanded`; click or Enter toggles; link clicks call `stopPropagation`. The expanded row shows the AC with `whitespace-pre-wrap`, or `No acceptance criteria`. The footer shows `footerText(sync, now)` · `GitHub: <login>` · `Database: schema v<n>`; `now` ticks every second from a `setInterval`.
 
-- [ ] **Step 1: Write the failing tests** in `InboxScreen.test.tsx` (jsdom, `QueryClientProvider`, fake client with a fixed inbox, `vi.useFakeTimers({ shouldAdvanceTime: true })` where time matters):
+- [x] **Step 1: Write the failing tests** in `InboxScreen.test.tsx` (jsdom, `QueryClientProvider`, fake client with a fixed inbox, `vi.useFakeTimers({ shouldAdvanceTime: true })` where time matters):
   - `each PR appears only in its role's tab` — AC-014.1.
   - `tab shows its open count` — AC-014.2: tab named `Needs review 5`.
   - `rows are newest first` — AC-014.3: row titles in order.
@@ -926,13 +928,57 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
   - `footer shows sync status, login and schema version` — AC-017.2: `Synced 42s ago`, `GitHub: octocat`, `Database: schema v2`.
   - `footer age ticks without an event` — AC-017.3: `Synced 10s ago`, advance 20 s, `Synced 30s ago`.
   - `rows render through shadcn table components` — AC-018.2: every data row has `data-slot="table-row"`.
-- [ ] **Step 2: Write** `App.test.tsx::other engine states show the SB-1.1 views` — AC-014.5: `it.each` over starting, waiting, reconnecting, error with a fake `window.switchboard` → `Starting engine…`, `Waiting for GitHub`, `Reconnecting…`, the reason. Write `external-links.test.ts`: `https URLs open in the default browser`, `other schemes are not opened`, `always denies a new window`.
-- [ ] **Step 3: Run** `pnpm --filter @sb/desktop test`. Expected: FAIL.
-- [ ] **Step 4: Implement** `InboxScreen`, `InboxTable`, `external-links.ts`, the App and StatusView changes and the main wiring.
-- [ ] **Step 5: Run** `pnpm --filter @sb/desktop test`. Expected: PASS.
-- [ ] **Step 6: Verify the whole change.** Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0; dependency-cruiser reports no violation (AC-001.3, AC-018.3).
-- [ ] **Step 7: Run the app.** `pnpm dev` with a logged-in `gh`: the inbox shows your PRs within one sync, the footer reads `Synced …s ago`, and a Jira-linked row expands to its AC.
-- [ ] **Step 8: Commit** `Show the inbox in the desktop window`.
+- [x] **Step 2: Write** `App.test.tsx::other engine states show the SB-1.1 views` — AC-014.5: `it.each` over starting, waiting, reconnecting, error with a fake `window.switchboard` → `Starting engine…`, `Waiting for GitHub`, `Reconnecting…`, the reason. Write `external-links.test.ts`: `https URLs open in the default browser`, `other schemes are not opened`, `always denies a new window`.
+- [x] **Step 3: Run** `pnpm --filter @sb/desktop test`. Expected: FAIL.
+- [x] **Step 4: Implement** `InboxScreen`, `InboxTable`, `external-links.ts`, the App and StatusView changes and the main wiring.
+- [x] **Step 5: Run** `pnpm --filter @sb/desktop test`. Expected: PASS.
+- [x] **Step 6: Verify the whole change.** Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0; dependency-cruiser reports no violation (AC-001.3, AC-018.3).
+- [x] **Step 7: Run the app.** `pnpm dev` with a logged-in `gh`: the inbox shows your PRs within one sync, the footer reads `Synced …s ago`, and a Jira-linked row expands to its AC.
+- [x] **Step 8: Commit** `Show the inbox in the desktop window`.
+
+---
+
+### Task 15: Spec v2 test gaps
+
+**Covers:** AC-008.4, AC-009.5
+
+The behavior exists (`sync-github.ts:91-92`, `github-reader.ts` `retryAtOf`); these tests pin what the existing ones leave loose. Expected to pass on first run. If one fails, fix the code it names, not the test.
+
+**Files:**
+
+- Modify: `packages/contexts/tracking/src/application/sync-github.test.ts` (`a PR GitHub no longer shows is removed`)
+- Modify: `packages/adapters/driven/github-octokit/src/github-reader.test.ts`
+
+**Interfaces:** none new. Uses the existing `setup()` and `github()` / `json()` helpers in those files.
+
+- [ ] **Step 1: AC-008.4 "without an event".** In `a PR GitHub no longer shows is removed`, after the existing assertions add:
+
+  ```ts
+  expect(store.events()).toEqual([])
+  ```
+
+- [ ] **Step 2: AC-009.5 row 2 "reset is T".** Add to `github-reader.test.ts`, next to `a secondary rate limit waits for retry-after, not the primary reset`:
+
+  ```ts
+  it('a primary rate limit waits for x-ratelimit-reset', async () => {
+    const { reader } = github(async () =>
+      json(
+        403,
+        { message: 'API rate limit exceeded' },
+        { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1795000000' }
+      )
+    )
+    const result = await reader.searchInbox()
+    expect(result).toEqual({
+      ok: false,
+      error: { reason: 'rate limited', retryAt: new Date(1795000000 * 1000).toISOString() }
+    })
+  })
+  ```
+
+- [ ] **Step 3: Run** `pnpm --filter @sb/tracking test -- sync-github` and `pnpm --filter @sb/github-octokit test -- github-reader`. Expected: PASS. On a failure, fix `sync-github.ts` (an event emitted for a `null` read) or `retryAtOf` (reset not taken from `x-ratelimit-reset` when remaining is 0).
+- [ ] **Step 4: Verify the whole change.** Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [ ] **Step 5: Commit** `Pin SB-1.2 v2 criteria AC-008.4 and AC-009.5 in tests`.
 
 ---
 
@@ -945,17 +991,19 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 | AC-001.3    | 1, 14        | `pnpm lint` (Task 14 Step 6); `config/test/rules.test.ts::domain importing zod → domain-only-kernel`                                                                                                                                                                                                                                                                     |
 | AC-001.4    | 1            | `tracking/src/package.test.ts::glossary defines the new terms`                                                                                                                                                                                                                                                                                                           |
 | AC-002.1    | 5, 8         | `sync-github.test.ts::stores matching PRs with their role`; `github-reader.test.ts::searches author, review-requested and reviewed-by for the viewer only`                                                                                                                                                                                                               |
-| AC-002.2    | 1            | `pull-request.test.ts::roleOf: author wins over review requested, which wins over reviewed`                                                                                                                                                                                                                                                                              |
+| AC-002.2    | 1            | `pull-request.test.ts::roleOf > author wins over review requested, which wins over reviewed`                                                                                                                                                                                                                                                                             |
 | AC-002.3    | 5, 8         | `sync-github.test.ts::a PR matching no search is not stored`; `github-reader.test.ts::searches author, review-requested and reviewed-by for the viewer only`                                                                                                                                                                                                             |
 | AC-002.4    | 5, 8         | `sync-github.test.ts::stores PRs from any repository`; `github-reader.test.ts::searches author, review-requested and reviewed-by for the viewer only`                                                                                                                                                                                                                    |
 | AC-003.1    | 10           | `poller.test.ts::syncs again 60 s after a sync finishes`                                                                                                                                                                                                                                                                                                                 |
 | AC-003.2    | 10, 12       | `engine.test.ts::github sync runs as a catch-up job on start and on resume`; `poller.test.ts::the timer restarts from a requested sync`                                                                                                                                                                                                                                  |
 | AC-003.3    | 10           | `poller.test.ts::one sync at a time, with one follow-up`                                                                                                                                                                                                                                                                                                                 |
 | AC-003.4    | 8            | `github-reader.test.ts::sends only GraphQL queries`                                                                                                                                                                                                                                                                                                                      |
-| AC-004.1    | 1, 5, 8      | `pull-request.test.ts::observe stores every R-004 field`; `sync-github.test.ts::stores every R-004 field and the stack position`; `github-reader.contract.ts::searchInbox returns the contract hits`                                                                                                                                                                     |
-| AC-004.2    | 8            | `github-reader.test.ts::maps the check rollup to CI state`                                                                                                                                                                                                                                                                                                               |
-| AC-004.3    | 1, 8         | `pull-request.test.ts::last activity is the latest push, review or comment`; `github-reader.test.ts::maps push, review and comment times`                                                                                                                                                                                                                                |
+| AC-004.1    | 1, 5, 8      | `pull-request.test.ts::observe > stores every R-004 field`; `sync-github.test.ts::stores every R-004 field and the stack position`; `github-reader.contract.ts::searchInbox returns the contract hits`                                                                                                                                                                   |
+| AC-004.2    | 8            | `github-reader.test.ts::maps the check rollup %s to CI state %s`                                                                                                                                                                                                                                                                                                         |
+| AC-004.3    | 1, 8         | `pull-request.test.ts::lastActivityOf > is the latest push, review or comment`; `github-reader.test.ts::maps push, review and comment times`                                                                                                                                                                                                                             |
 | AC-004.4    | 7, 12        | `tracking-store.test.ts::stored PRs and cache entries survive reopening the database`; `engine.test.ts::serves stored PRs before the first sync of a new launch`                                                                                                                                                                                                         |
+| AC-004.5    | 8            | `github-reader.test.ts::maps push, review and comment times`                                                                                                                                                                                                                                                                                                             |
+| AC-004.6    | 8            | `github-reader.test.ts::asks only for submitted reviews and passes the viewer login`                                                                                                                                                                                                                                                                                     |
 | AC-005.1    | 2, 5         | `stack.test.ts::linear stack gives n of 3`; `sync-github.test.ts::stores every R-004 field and the stack position`                                                                                                                                                                                                                                                       |
 | AC-005.2    | 2            | `stack.test.ts::standalone PR has no position`                                                                                                                                                                                                                                                                                                                           |
 | AC-005.3    | 2            | `stack.test.ts::branching stack counts from the bottom and the longest chain above`                                                                                                                                                                                                                                                                                      |
@@ -967,13 +1015,17 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 | AC-006.5    | 1            | `pull-request.test.ts::three missed pushes collapse to one event with the latest head`                                                                                                                                                                                                                                                                                   |
 | AC-007.1    | 5, 12        | `sync-github.test.ts::events are committed in GitHub time order across PRs`; `engine.test.ts::subscribers receive missed events in GitHub time order`                                                                                                                                                                                                                    |
 | AC-007.2    | 1, 5         | `pull-request.test.ts` event-time tests; `sync-github.test.ts::events are committed in GitHub time order across PRs`                                                                                                                                                                                                                                                     |
+| AC-007.3    | 8            | `github-reader.test.ts::review request time is the latest request for the viewer or a team of theirs`                                                                                                                                                                                                                                                                    |
 | AC-008.1    | 5            | `sync-github.test.ts::a merged PR stays stored as merged`                                                                                                                                                                                                                                                                                                                |
 | AC-008.2    | 1, 6         | `pull-request.test.ts::recently closed lasts 24 hours`; `get-inbox.test.ts::recently closed lasts 24 hours`                                                                                                                                                                                                                                                              |
 | AC-008.3    | 5            | `sync-github.test.ts::leaving removes the PR without an event`                                                                                                                                                                                                                                                                                                           |
+| AC-008.4    | 5, 8, 15     | `sync-github.test.ts::a PR GitHub no longer shows is removed`; `github-reader.test.ts::reads a deleted or inaccessible PR as null`                                                                                                                                                                                                                                       |
 | AC-009.1    | 5, 8, 10, 12 | `sync-github.test.ts::failure is reported with the last successful sync time`; `github-reader.contract.ts::rate limited…`, `::401 → gh token rejected`, `::unreachable → GitHub unreachable`; `poller.test.ts::keeps polling after a failure`; `engine.test.ts::a failing sync keeps serving and reports the reason`                                                     |
 | AC-009.2    | 8, 10        | `github-reader.contract.ts::rate limited → reason rate limited with retryAt`; `poller.test.ts::waits for the rate-limit reset`                                                                                                                                                                                                                                           |
 | AC-009.3    | 5            | `sync-github.test.ts::a later success clears the failure`                                                                                                                                                                                                                                                                                                                |
 | AC-009.4    | 5            | `sync-github.test.ts::a failed query stores nothing`                                                                                                                                                                                                                                                                                                                     |
+| AC-009.5    | 8, 15        | `github-reader.test.ts::a secondary rate limit waits for retry-after, not the primary reset`, `::a primary rate limit waits for x-ratelimit-reset`, `::rate limit without reset headers has no retryAt`                                                                                                                                                                  |
+| AC-009.6    | 8            | `github-reader.test.ts::keeps the rest of a search when some nodes are forbidden`, `::a query-level error still fails the search`                                                                                                                                                                                                                                        |
 | AC-010.1    | 3            | `jira.test.ts::detects the Jira key`                                                                                                                                                                                                                                                                                                                                     |
 | AC-010.2    | 3, 5         | `jira.test.ts::a changed title relinks the PR`; `sync-github.test.ts::a retitled PR is relinked`                                                                                                                                                                                                                                                                         |
 | AC-011.1    | 6, 9         | `link-issues.test.ts::found issue is cached and linked`; `issue-tracker.contract.ts::found → issue with plain-text AC`                                                                                                                                                                                                                                                   |
@@ -981,23 +1033,27 @@ Test files sit next to their source as `*.test.ts(x)`. New packages copy the sha
 | AC-011.3    | 6, 9, 12     | `link-issues.test.ts::a failed lookup keeps the key, records the status and logs the reason`; `issue-tracker.contract.ts::not found…`, `::MCP error…`, `::invalid output…`; `jira-mcp.test.ts::missing claude → Jira unavailable`, `::timeout → Jira unavailable`; `engine.test.ts::a failing Jira lookup leaves GitHub sync unaffected`                                 |
 | AC-011.4    | 6            | `link-issues.test.ts::runs one lookup at a time`                                                                                                                                                                                                                                                                                                                         |
 | AC-011.5    | 9            | `jira-mcp.test.ts::allows only read-only Jira tools`                                                                                                                                                                                                                                                                                                                     |
+| AC-011.6    | 9            | `jira-mcp.test.ts::found with url %s → Jira unavailable`                                                                                                                                                                                                                                                                                                                 |
+| AC-011.7    | 9            | `jira-mcp.test.ts::runs an npm claude.cmd shim with every argument intact`                                                                                                                                                                                                                                                                                               |
 | AC-012.1    | 6            | `link-issues.test.ts::a new key is queued`                                                                                                                                                                                                                                                                                                                               |
 | AC-012.2    | 3, 6         | `jira.test.ts::a 23 h old success is not due; 24 h is`; `link-issues.test.ts::a 23 h old success is not looked up again`                                                                                                                                                                                                                                                 |
 | AC-012.3    | 3, 6         | `jira.test.ts::a failed refresh keeps the old issue`; `link-issues.test.ts::a 24 h old success is refreshed and shown until it succeeds`                                                                                                                                                                                                                                 |
 | AC-012.4    | 3, 6         | `jira.test.ts::a failure is due again after 15 minutes`; `link-issues.test.ts::a failure is retried after 15 minutes`                                                                                                                                                                                                                                                    |
 | AC-012.5    | 6            | `link-issues.test.ts::one lookup serves every PR with the key`                                                                                                                                                                                                                                                                                                           |
 | AC-012.6    | 7            | `tracking-store.test.ts::stored PRs and cache entries survive reopening the database`                                                                                                                                                                                                                                                                                    |
+| AC-012.7    | 6            | `link-issues.test.ts::only open or recently closed PRs drive lookups`                                                                                                                                                                                                                                                                                                    |
 | AC-013.1    | 11, 12       | `server.test.ts::GET /inbox returns getInbox() with the token`; `engine.test.ts::GET /inbox returns the synced PRs and sync status`                                                                                                                                                                                                                                      |
 | AC-013.2    | 11           | `server.test.ts::GET /inbox without the token → 401`, `::GET /inbox with a non-localhost Host → 403`                                                                                                                                                                                                                                                                     |
 | AC-013.3    | 12           | `engine.test.ts::sync and lookups broadcast inbox.changed`                                                                                                                                                                                                                                                                                                               |
 | AC-013.4    | 11           | `contract.test.ts::inbox response round-trips`, `::inbox.changed event round-trips`                                                                                                                                                                                                                                                                                      |
-| AC-014.1    | 13, 14       | `inbox-model.test.ts::each role maps to one tab`; `InboxScreen.test.tsx::each PR appears only in its role's tab`                                                                                                                                                                                                                                                         |
+| AC-014.1    | 13, 14       | `inbox-model.test.ts::each role maps to one tab`; `InboxScreen.test.tsx::each PR appears only in its role’s tab`                                                                                                                                                                                                                                                         |
 | AC-014.2    | 13, 14       | `inbox-model.test.ts::tab count is open PRs only`; `InboxScreen.test.tsx::tab shows its open count`                                                                                                                                                                                                                                                                      |
 | AC-014.3    | 6, 13, 14    | `get-inbox.test.ts::entries are newest last activity first`; `inbox-model.test.ts::rows are newest last activity first`; `InboxScreen.test.tsx::rows are newest first`                                                                                                                                                                                                   |
 | AC-014.4    | 14           | `InboxScreen.test.tsx::recently closed PRs are muted under Recently closed`                                                                                                                                                                                                                                                                                              |
 | AC-014.5    | 14           | `App.test.tsx::other engine states show the SB-1.1 views`                                                                                                                                                                                                                                                                                                                |
 | AC-014.6    | 13, 14       | `use-inbox.test.tsx::reads /inbox through the client and refetches on inbox.changed`; `InboxScreen.test.tsx::an inbox.changed event updates the rows without reload`                                                                                                                                                                                                     |
 | AC-014.7    | 14           | `InboxScreen.test.tsx::an empty tab shows Nothing here`                                                                                                                                                                                                                                                                                                                  |
+| AC-014.8    | 14           | `InboxScreen.test.tsx::a failed load shows an error instead of loading`                                                                                                                                                                                                                                                                                                  |
 | AC-015.1    | 14           | `InboxScreen.test.tsx::row shows every field`                                                                                                                                                                                                                                                                                                                            |
 | AC-015.2    | 13           | `inbox-model.test.ts::row age is relative`                                                                                                                                                                                                                                                                                                                               |
 | AC-015.3    | 14           | `InboxScreen.test.tsx::draft rows are dimmed and tagged`                                                                                                                                                                                                                                                                                                                 |
