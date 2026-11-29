@@ -17,6 +17,8 @@
 
 **Revised for spec v4 (2026-11-29):** AC-004.7 (creation time when a PR has no pushes) was built in 1ccea24 and needs no task. Task 19 adds the per-repository open-PR list cache (AC-005.5, AC-005.6), the remaining validation blocker: every sync still lists every inbox repository's open PRs. The two accepted limits (team matching, pre-0002 review time) are decisions only and need no task.
 
+**Revised after v4 validation (0856463):** Task 20 fixes the remaining blocker: a reused open-PR list ignored this sync's branches for inbox PRs and still counted PRs this sync read as merged, closed or gone.
+
 ## Global Constraints
 
 - TypeScript strict, `~6.0`; Prettier style per AGENTS.md (no semicolons, single quotes, no trailing commas, 100 columns); packages named `@sb/<name>`.
@@ -1123,6 +1125,46 @@ Assumptions: the cache lives in memory inside `createSyncGitHub`, so an engine r
 
 ---
 
+### Task 20: Keep inbox PRs' stack positions fresh on a cached list
+
+**Covers:** R-005, AC-005.1, AC-005.2, AC-005.5, AC-005.6 (validation blocker at 0856463: a reused list ignores this sync's branches for inbox PRs and still counts PRs this sync read as merged, closed or gone)
+
+Assumptions:
+
+- Overlay and drop use only data this sync already has: each hit's `baseRef`, `headRef` and `isCrossRepository`, and the `read` results for stored open PRs missing from the search. No extra GitHub calls.
+- The overlaid list is written back to `openLists` with the original `listedAt`. Otherwise a PR dropped at 10:03 would come back at 10:04, because once stored as merged it is no longer in `missing` and is not read again. The TTL still counts from the real listing.
+- A `read` PR that is still open (you left its inbox) stays in the list unchanged; it is outside your inbox, so the spec allows it to be up to 10 min old.
+- Changes to PRs outside your inbox (for example the bottom of the stack merged by someone else and never stored) still wait for the next listing, as R-005 and the v4 Decision allow.
+- Search hits are open PRs only (`is:open`), so every hit is overlaid, never dropped.
+- Applied whether the list was reused or just listed; on a fresh list the overlay is a no-op in practice.
+- No README change: the existing invariant ("positions of PRs outside your inbox may be up to 10 min old") becomes true. No spec or glossary change.
+
+**Files:**
+
+- Modify: `packages/contexts/tracking/src/application/sync-github.ts` (the stack loop in `sync()`, lines 60-80)
+- Modify: `packages/contexts/tracking/src/application/sync-github.test.ts` (the `open-PR list reuse` block)
+
+**Interfaces:**
+
+- Consumes: `hits`, `read` (already built at `:53-58`), `openLists`, `stackPositions`, `BranchPr`; the port is unchanged.
+- Produces: no new exports.
+
+- [ ] **Step 1: Write the failing tests** in the `open-PR list reuse` describe block of `sync-github.test.ts`, reusing `T0`, `at`, `b`, `pr1`, `pr2`, `setupAtT0` and `listed`:
+  - `a PR this sync reads as merged leaves the cached list`: at T0, hits #1 (`snapshot(a)`) and #2 (`snapshot(b, { baseRef: 'feat/1', headRef: 'feat/2' })`), both `author`; `openByRepo` `[pr1, pr2]`; sync → stored #2 has `stack: { index: 2, size: 2 }`. At `at(3)`: hits are #2 only, `reader.pullRequests.set(prKey(a), snapshot(a, { state: 'merged', closedAt: at(2).toISOString() }))`, `openByRepo` is left as `[pr1, pr2]`; sync → `listed()` is 1, stored #1 is `merged`, stored #2 has `stack: null` (its base `feat/1` is no open PR's head and its head is no open PR's base: AC-005.2). At `at(4)` sync again → `listed()` is 1 and #2 still has `stack: null` (the drop survives once #1 is no longer read).
+  - `an inbox PR retargeted within 10 min takes its position from the new base`: let `pr3 = { number: 3, baseRef: 'main', headRef: 'feat/3', isCrossRepository: false }` and `pr4 = { number: 4, baseRef: 'feat/3', headRef: 'feat/4', isCrossRepository: false }`. At T0, hit #2 (`baseRef: 'feat/1'`, `headRef: 'feat/2'`) only; `openByRepo` `[pr1, pr2, pr3, pr4]`; sync → #2 has `{ index: 2, size: 2 }`. At `at(4)`: hit #2 now has `baseRef: 'feat/4'`, `openByRepo` unchanged; sync → `listed()` is 1 and #2 has `{ index: 3, size: 3 }`.
+- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL on both new tests (#2 still `{ index: 2, size: 2 }`).
+- [ ] **Step 3: Implement.** In the stack loop, after choosing `open` (cached or listed) and before `stackPositions`:
+  - `fresh`: a `Map<number, BranchPr>` from this repo's hits, `{ number, baseRef, headRef, isCrossRepository }` from each `hit.snapshot`.
+  - `gone`: the numbers of `missing` PRs in this repo whose `read` entry is `null` or not `state === 'open'`.
+  - `open = open.filter((pr) => !gone.has(pr.number)).map((pr) => fresh.get(pr.number) ?? pr)`.
+  - `openLists.set(repo, { listedAt, open })`, keeping the entry's `listedAt` (the one just set for a fresh listing).
+  - Then `stacks.set(repo, stackPositions(open))` as today.
+- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test`. Expected: PASS, including `reuses a repository's open-PR list for 10 min`, `an inbox PR missing from the cached list lists the repository again`, `a failed listing is not reused` and `stores every R-004 field and the stack position`.
+- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [ ] **Step 6: Commit** `Use this sync's branches for inbox PRs on a cached open-PR list`.
+
+---
+
 ## Traceability
 
 | Requirement | Tasks        | Tests                                                                                                                                                                                                                                                                                                                                                                                |
@@ -1146,12 +1188,12 @@ Assumptions: the cache lives in memory inside `createSyncGitHub`, so an engine r
 | AC-004.5    | 8            | `github-reader.test.ts::maps push, review and comment times`                                                                                                                                                                                                                                                                                                                         |
 | AC-004.6    | 8            | `github-reader.test.ts::asks only for submitted reviews and passes the viewer login`                                                                                                                                                                                                                                                                                                 |
 | AC-004.7    | (1ccea24)    | `github-reader.test.ts::a PR with no commits or force pushes takes its creation time as the push time`                                                                                                                                                                                                                                                                               |
-| AC-005.1    | 2, 5         | `stack.test.ts::linear stack gives n of 3`; `sync-github.test.ts::stores every R-004 field and the stack position`                                                                                                                                                                                                                                                                   |
-| AC-005.2    | 2            | `stack.test.ts::standalone PR has no position`                                                                                                                                                                                                                                                                                                                                       |
+| AC-005.1    | 2, 5, 20     | `stack.test.ts::linear stack gives n of 3`; `sync-github.test.ts::stores every R-004 field and the stack position`; `sync-github.test.ts::an inbox PR retargeted within 10 min takes its position from the new base`                                                                                                                                                                 |
+| AC-005.2    | 2, 20        | `stack.test.ts::standalone PR has no position`; `sync-github.test.ts::a PR this sync reads as merged leaves the cached list`                                                                                                                                                                                                                                                         |
 | AC-005.3    | 2            | `stack.test.ts::branching stack counts from the bottom and the longest chain above`                                                                                                                                                                                                                                                                                                  |
 | AC-005.4    | 2, 8         | `stack.test.ts::a fork's head branch is not followed`; `github-reader.contract.ts::listOpenPullRequests returns every open PR's branches`                                                                                                                                                                                                                                            |
-| AC-005.5    | 19           | `sync-github.test.ts::reuses a repository's open-PR list for 10 min`, `::a failed listing is not reused`                                                                                                                                                                                                                                                                             |
-| AC-005.6    | 19           | `sync-github.test.ts::an inbox PR missing from the cached list lists the repository again`                                                                                                                                                                                                                                                                                           |
+| AC-005.5    | 19, 20       | `sync-github.test.ts::reuses a repository's open-PR list for 10 min`, `::a failed listing is not reused`, `::a PR this sync reads as merged leaves the cached list`, `::an inbox PR retargeted within 10 min takes its position from the new base`                                                                                                                                   |
+| AC-005.6    | 19, 20       | `sync-github.test.ts::an inbox PR missing from the cached list lists the repository again`                                                                                                                                                                                                                                                                                           |
 | AC-006.1    | 1, 5         | `pull-request.test.ts::review newly requested emits ReviewRequested at the request time`, `::new head SHA emits PullRequestPushed with both SHAs at the push time`, `::a new changes-requested review emits ChangesRequested`, `::merge or close emits PullRequestClosed at the close time`; `sync-github.test.ts::events are committed in GitHub time order across PRs`             |
 | AC-006.2    | 1            | the three payload tests above in `pull-request.test.ts`                                                                                                                                                                                                                                                                                                                              |
 | AC-006.3    | 1            | `pull-request.test.ts::first sight emits ReviewRequested only when a request is pending`                                                                                                                                                                                                                                                                                             |
