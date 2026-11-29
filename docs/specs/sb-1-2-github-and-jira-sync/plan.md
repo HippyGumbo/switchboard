@@ -1000,15 +1000,15 @@ The behavior exists (`sync-github.ts:91-92`, `github-reader.ts` `retryAtOf`); th
 
 - Produces: `PullRequest.latestChangesRequestedAt: string | null` (ISO time of the stored latest changes-requested review), set from `snapshot.latestChangesRequested?.submittedAt ?? null`. Column `latest_changes_requested_at` (text, nullable).
 
-- [ ] **Step 1: Write the failing tests** in `pull-request.test.ts` under `observe`, using the file's existing `snapshot()` / `observation()` helpers:
+- [x] **Step 1: Write the failing tests** in `pull-request.test.ts` under `observe`, using the file's existing `snapshot()` / `observation()` helpers:
   - `a dismissed newest review does not re-announce the older one`: stored PR with `latestChangesRequestedId: 'r2'`, `latestChangesRequestedAt: '…T10:10:00.000Z'`; the snapshot's `latestChangesRequested` is `{ reviewId: 'r1', reviewer: 'alice', submittedAt: '…T10:00:00.000Z' }` → `events` has no `ChangesRequested`.
   - `a review newer than the stored one emits ChangesRequested`: same stored PR; snapshot review `r3` at `…T10:20:00.000Z` → one `ChangesRequested` with `payload.reviewId: 'r3'` and `occurredAt: '…T10:20:00.000Z'`, and the returned `pr.latestChangesRequestedAt` is `…T10:20:00.000Z`.
   - `a stored PR without a review time emits for a different review`: stored `latestChangesRequestedId: 'r1'`, `latestChangesRequestedAt: null` (a row from before migration 0002); snapshot review `r2` → one `ChangesRequested`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- pull-request`. Expected: FAIL (type error on `latestChangesRequestedAt`, then the dismissal test emits).
-- [ ] **Step 3: Implement.** Add the field to `PullRequest`. In `observe`, emit `ChangesRequested` only when `review.reviewId !== stored.latestChangesRequestedId` **and** (`stored.latestChangesRequestedAt === null` or `Date.parse(review.submittedAt) > Date.parse(stored.latestChangesRequestedAt)`). Add the field to the repository contract's fixture PR, the Drizzle schema and both mappers in `tracking-store.ts`, then run `pnpm --filter @sb/sqlite db:generate`.
-- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test` and `pnpm --filter @sb/sqlite test`. Expected: PASS, including the repository contract round trip with the new field and the `database.test.ts` migrations.
-- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
-- [ ] **Step 6: Commit** `Emit ChangesRequested only for a newer review`.
+- [x] **Step 2: Run** `pnpm --filter @sb/tracking test -- pull-request`. Expected: FAIL (type error on `latestChangesRequestedAt`, then the dismissal test emits).
+- [x] **Step 3: Implement.** Add the field to `PullRequest`. In `observe`, emit `ChangesRequested` only when `review.reviewId !== stored.latestChangesRequestedId` **and** (`stored.latestChangesRequestedAt === null` or `Date.parse(review.submittedAt) > Date.parse(stored.latestChangesRequestedAt)`). Add the field to the repository contract's fixture PR, the Drizzle schema and both mappers in `tracking-store.ts`, then run `pnpm --filter @sb/sqlite db:generate`.
+- [x] **Step 4: Run** `pnpm --filter @sb/tracking test` and `pnpm --filter @sb/sqlite test`. Expected: PASS, including the repository contract round trip with the new field and the `database.test.ts` migrations.
+- [x] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [x] **Step 6: Commit** `Emit ChangesRequested only for a newer review`.
 
 ---
 
@@ -1050,17 +1050,17 @@ Drop `Team.members` from the PR fragment, because GitHub prices it once per revi
 
   read through the existing `query()` helper, giving a `Set<string>` of `org/slug`. `reviewRequests: timelineItems(last: 100, …)` with `... on Team { slug organization { login } }`. `viewerRequestedAt(pr, viewer, teams: ReadonlySet<string>)`.
 
-- [ ] **Step 1: Write the failing tests** in `github-reader.test.ts`. In `inboxFixture`, route the teams query (its variables have no `q`, `number` or `owner`) to `viewer-teams.json`, which makes `octo` a member of `acme/core` only.
+- [x] **Step 1: Write the failing tests** in `github-reader.test.ts`. In `inboxFixture`, route the teams query (its variables have no `q`, `number` or `owner`) to `viewer-teams.json`, which makes `octo` a member of `acme/core` only.
   - Replace `keeps the worst-case search cost under 10 points a page` with `the search reads the last 100 review requests and no team members`: the search query matches `/reviewRequests: timelineItems\(last: 100/` and does not contain `members(`.
   - Keep `review request time is the latest request for the viewer or a team of theirs` (AC-007.3: viewer at 09:00, `acme/core` at 09:30, another reviewer at 10:00 → `reviewRequestedAt` 09:30), now resolved through `viewer-teams.json`.
   - `a request for a team the viewer is not in does not count`: the only request is for `acme/web` → `reviewRequestedAt: null` (AC-007.4 row 1 at the adapter: no match in the returned window).
   - `a team whose membership GitHub hides does not count`: the teams response nulls one organization's `teams` with a path-carrying `FORBIDDEN` error, and a request for that org's team → `reviewRequestedAt: null`, with `searchInbox` still `ok` (AC-007.4 row 2).
   - `a failed teams query still searches`: the teams query answers with an error that has no path → `searchInbox` is `ok` and team requests don't match.
-- [ ] **Step 2: Run** `pnpm --filter @sb/github-octokit test -- github-reader`. Expected: FAIL.
-- [ ] **Step 3: Implement.** In `searchInbox`, read the teams first (any thrown error gives an empty set), then run the three searches as today, passing the set to `toSnapshot`. Keep the last set in the reader's closure for `readPullRequest`. Update the fixtures and the README invariant to: "the latest of the last 100 `ReviewRequestedEvent`s whose reviewer is the viewer or a team in the viewer's team list, read once per search; teams the token can't read don't count".
-- [ ] **Step 4: Run** `pnpm --filter @sb/github-octokit test`. Expected: PASS, including the reader contract.
-- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
-- [ ] **Step 6: Commit** `Match review requests against the viewer's teams instead of Team.members`.
+- [x] **Step 2: Run** `pnpm --filter @sb/github-octokit test -- github-reader`. Expected: FAIL.
+- [x] **Step 3: Implement.** In `searchInbox`, read the teams first (any thrown error gives an empty set), then run the three searches as today, passing the set to `toSnapshot`. Keep the last set in the reader's closure for `readPullRequest`. Update the fixtures and the README invariant to: "the latest of the last 100 `ReviewRequestedEvent`s whose reviewer is the viewer or a team in the viewer's team list, read once per search; teams the token can't read don't count".
+- [x] **Step 4: Run** `pnpm --filter @sb/github-octokit test`. Expected: PASS, including the reader contract.
+- [x] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [x] **Step 6: Commit** `Match review requests against the viewer's teams instead of Team.members`.
 
 ---
 
@@ -1079,16 +1079,16 @@ Drop `Team.members` from the PR fragment, because GitHub prices it once per revi
 - Consumes: `EngineOptions.checkGitHub`, `EngineOptions.githubReader`, `syncGitHub.status().failure`.
 - Produces: no new exports. `SyncGitHub` gets a reader that delegates every call to a `let reader` the engine can replace.
 
-- [ ] **Step 1: Write the failing test** in `engine.test.ts`: `it.each` over the three AC-009.7 rows, titled `a rejected token recovers after the gh recheck: %s`. Each row starts with `checkSequence(ok(session), <second>)` and a `githubReader` factory whose first reader fails `searchInbox` with `gh token rejected` and whose later readers return `[hit(snapshot(1))]`. Wait for `sync.failure === 'gh token rejected'`, emit `{ type: 'resume' }` on the channel, then:
+- [x] **Step 1: Write the failing test** in `engine.test.ts`: `it.each` over the three AC-009.7 rows, titled `a rejected token recovers after the gh recheck: %s`. Each row starts with `checkSequence(ok(session), <second>)` and a `githubReader` factory whose first reader fails `searchInbox` with `gh token rejected` and whose later readers return `[hit(snapshot(1))]`. Wait for `sync.failure === 'gh token rejected'`, emit `{ type: 'resume' }` on the channel, then:
   - second `ok(session)` → `untilInbox` sees `sync.failure: null` and PR 1.
   - second `err('gh not logged in')` → after the resumed sync, `sync.failure` is still `gh token rejected`.
   - second `ok({ ...session, login: 'hubber' })` → `sync.failure` is still `gh token rejected`, and the factory was called once.
     In every row, `channel.sent` has no `gh-auth-failed`.
-- [ ] **Step 2: Run** `pnpm --filter @sb/engine test -- engine`. Expected: FAIL on row 1.
-- [ ] **Step 3: Implement.** In the poller's `sync`, before `syncGitHub.run()`: if `syncGitHub.status().failure === 'gh token rejected'`, `await opts.checkGitHub()`. On `ok` with `value.login === login`, replace the reader with `opts.githubReader(value)`. Otherwise log `gh recheck failed` with the reason or the other login, and sync with the current reader.
-- [ ] **Step 4: Run** `pnpm --filter @sb/engine test`. Expected: PASS.
-- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
-- [ ] **Step 6: Commit** `Recheck the gh login after a rejected token`.
+- [x] **Step 2: Run** `pnpm --filter @sb/engine test -- engine`. Expected: FAIL on row 1.
+- [x] **Step 3: Implement.** In the poller's `sync`, before `syncGitHub.run()`: if `syncGitHub.status().failure === 'gh token rejected'`, `await opts.checkGitHub()`. On `ok` with `value.login === login`, replace the reader with `opts.githubReader(value)`. Otherwise log `gh recheck failed` with the reason or the other login, and sync with the current reader.
+- [x] **Step 4: Run** `pnpm --filter @sb/engine test`. Expected: PASS.
+- [x] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [x] **Step 6: Commit** `Recheck the gh login after a rejected token`.
 
 ---
 
