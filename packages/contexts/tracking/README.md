@@ -4,7 +4,7 @@ The Work Tracking context: the PullRequest model that backs the inbox, and the e
 
 ## Boundaries
 
-- May import: `@sb/kernel` only in `src/domain`; its own domain and ports in `src/application`.
+- May import: `@sb/kernel` only in `src/domain`; its own domain and the kernel in `src/ports`; its own domain and ports in `src/application`; vitest in `src/testing` (the `./testing` subpath).
 - Must not import: another context, an adapter, Node built-ins or zod in the domain (enforced by dependency-cruiser).
 
 ## Invariants
@@ -21,4 +21,6 @@ The Work Tracking context: the PullRequest model that backs the inbox, and the e
 
 ## Entry points
 
-`src/index.ts`: the only public surface.
+`src/index.ts`: the only public surface, domain plus the ports `GitHubReader`, `IssueTracker`, `PullRequestRepository` and `JiraCache`.
+
+`src/testing/index.ts` (`@sb/tracking/testing`): in-memory fakes of every port and the contract suites (`describeGitHubReaderContract`, `describeIssueTrackerContract`, `describeRepositoryContract`) that each adapter runs against its own fixtures, asserting the shared `githubContract` and `issueContract` data. `src/index.ts` never imports it.

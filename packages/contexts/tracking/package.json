@@ -4,14 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sb/kernel": "workspace:*"
+    "@sb/kernel": "workspace:*",
+    "vitest": "^5.1.2"
   },
   "devDependencies": {
     "@sb/config": "workspace:*",
