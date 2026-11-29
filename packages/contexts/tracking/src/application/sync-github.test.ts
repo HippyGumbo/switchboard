@@ -281,4 +281,65 @@ describe('SyncGitHub', () => {
     await sync.run()
     expect(store.repository.all()[0]?.jiraKey).toBe('ABC-2')
   })
+
+  describe('open-PR list reuse', () => {
+    const T0 = new Date('2026-11-02T10:00:00.000Z')
+    const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000)
+    const b = { repo: 'acme/api', number: 2 }
+    const pr1 = { number: 1, baseRef: 'main', headRef: 'feat/1', isCrossRepository: false }
+    const pr2 = { number: 2, baseRef: 'feat/1', headRef: 'feat/2', isCrossRepository: false }
+
+    function setupAtT0() {
+      const ctx = setup()
+      ctx.setNow(T0)
+      const listed = () =>
+        ctx.reader.calls.filter((c) => c.method === 'listOpenPullRequests').length
+      return { ...ctx, listed }
+    }
+
+    it("reuses a repository's open-PR list for 10 min", async () => {
+      const { reader, sync, setNow, listed } = setupAtT0()
+      reader.hits = [{ snapshot: snapshot(a), membership: { ...none, author: true } }]
+      reader.openByRepo.set('acme/api', [pr1])
+      for (const minutes of [0, 1, 9]) {
+        setNow(at(minutes))
+        await sync.run()
+      }
+      expect(listed()).toBe(1)
+      setNow(at(10))
+      await sync.run()
+      expect(listed()).toBe(2)
+    })
+
+    it('an inbox PR missing from the cached list lists the repository again', async () => {
+      const { reader, store, sync, setNow, listed } = setupAtT0()
+      reader.hits = [{ snapshot: snapshot(a), membership: { ...none, author: true } }]
+      reader.openByRepo.set('acme/api', [pr1])
+      await sync.run()
+      setNow(at(3))
+      reader.hits.push({
+        snapshot: snapshot(b, { baseRef: 'feat/1', headRef: 'feat/2' }),
+        membership: { ...none, author: true }
+      })
+      reader.openByRepo.set('acme/api', [pr1, pr2])
+      await sync.run()
+      expect(listed()).toBe(2)
+      expect(store.repository.all().find((p) => p.ref.number === 2)?.stack).toEqual({
+        index: 2,
+        size: 2
+      })
+    })
+
+    it('a failed listing is not reused', async () => {
+      const { reader, sync, setNow, listed } = setupAtT0()
+      reader.hits = [{ snapshot: snapshot(a), membership: { ...none, author: true } }]
+      reader.openByRepo.set('acme/api', [pr1])
+      reader.fail.listOpenPullRequests = { reason: 'GitHub unreachable' }
+      await expect(sync.run()).resolves.toMatchObject({ ok: false })
+      delete reader.fail.listOpenPullRequests
+      setNow(at(1))
+      await expect(sync.run()).resolves.toEqual({ ok: true })
+      expect(listed()).toBe(2)
+    })
+  })
 })

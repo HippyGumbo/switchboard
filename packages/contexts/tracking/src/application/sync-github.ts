@@ -7,7 +7,7 @@ import {
   type PullRequest,
   type PullRequestSnapshot
 } from '../domain/pull-request'
-import { stackPositions } from '../domain/stack'
+import { stackPositions, type BranchPr } from '../domain/stack'
 import type { GitHubReader, GitHubReadFailure, SyncFailureReason } from '../ports/github-reader'
 import type { PullRequestRepository } from '../ports/pull-request-repository'
 
@@ -38,6 +38,8 @@ export function createSyncGitHub(deps: {
   let lastSyncedAt: string | null = null
   let running = false
   let failure: SyncFailureReason | null = null
+  const OPEN_LIST_TTL_MS = 10 * 60 * 1000
+  const openLists = new Map<string, { listedAt: number; open: BranchPr[] }>()
 
   async function sync(): Promise<SyncOutcome> {
     const search = await reader.searchInbox()
@@ -57,9 +59,24 @@ export function createSyncGitHub(deps: {
 
     const stacks = new Map<string, ReturnType<typeof stackPositions>>()
     for (const repo of new Set(hits.map((hit) => hit.snapshot.ref.repo))) {
-      const open = await reader.listOpenPullRequests(repo)
-      if (!open.ok) return { ok: false, failure: open.error }
-      stacks.set(repo, stackPositions(open.value))
+      const numbers = hits
+        .filter((hit) => hit.snapshot.ref.repo === repo)
+        .map((hit) => hit.snapshot.ref.number)
+      const cached = openLists.get(repo)
+      let open: BranchPr[]
+      if (
+        cached &&
+        clock.now().getTime() - cached.listedAt < OPEN_LIST_TTL_MS &&
+        numbers.every((n) => cached.open.some((pr) => pr.number === n))
+      ) {
+        open = cached.open
+      } else {
+        const listed = await reader.listOpenPullRequests(repo)
+        if (!listed.ok) return { ok: false, failure: listed.error }
+        open = listed.value
+        openLists.set(repo, { listedAt: clock.now().getTime(), open })
+      }
+      stacks.set(repo, stackPositions(open))
     }
 
     const now = clock.now()

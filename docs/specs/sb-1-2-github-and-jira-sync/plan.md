@@ -1111,15 +1111,15 @@ Assumptions: the cache lives in memory inside `createSyncGitHub`, so an engine r
 - Consumes: `GitHubReader.listOpenPullRequests`, `Clock`, `BranchPr`, `stackPositions`; the port is unchanged.
 - Produces: no new exports. Inside `createSyncGitHub`: `const OPEN_LIST_TTL_MS = 10 * 60 * 1000` and `const openLists = new Map<string, { listedAt: number; open: BranchPr[] }>()`.
 
-- [ ] **Step 1: Write the failing tests** in `sync-github.test.ts`, using `setup()`, `setNow`, `snapshot()` and `reader.calls`. Let `T0 = 2026-11-02T10:00:00.000Z` and `listed = () => reader.calls.filter((c) => c.method === 'listOpenPullRequests').length`.
+- [x] **Step 1: Write the failing tests** in `sync-github.test.ts`, using `setup()`, `setNow`, `snapshot()` and `reader.calls`. Let `T0 = 2026-11-02T10:00:00.000Z` and `listed = () => reader.calls.filter((c) => c.method === 'listOpenPullRequests').length`.
   - `reuses a repository's open-PR list for 10 min`: hit #1 in `acme/api`, `openByRepo` has #1. Sync at T0, T0+1 min and T0+9 min → `listed()` is 1. Sync at T0+10 min → 2.
   - `an inbox PR missing from the cached list lists the repository again`: sync at T0 with hit #1 and `openByRepo` `[#1 (main ← feat/1)]`. At T0+3 min add hit #2 (base `feat/1`, head `feat/2`) and set `openByRepo` to `[#1, #2]`; sync → `listed()` is 2 and stored #2 has `stack: { index: 2, size: 2 }`.
   - `a failed listing is not reused`: at T0 `reader.fail.listOpenPullRequests` is set → sync fails; clear it and sync at T0+1 min → `listed()` is 2 and the sync succeeds.
-- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL on the first test (`listed()` is 3 after three syncs).
-- [ ] **Step 3: Implement.** In the stack loop, for each repo: take its hits' numbers; reuse `openLists.get(repo)` when it exists, `clock.now().getTime() - listedAt < OPEN_LIST_TTL_MS` and every hit number is in its `open`. Otherwise call `listOpenPullRequests(repo)`, return the failure on error, and store `{ listedAt: clock.now().getTime(), open }`. Compute `stackPositions(open)` from whichever list was chosen. Update the README invariant.
-- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test` and `pnpm --filter @sb/engine test`. Expected: PASS, including the existing `stores every R-004 field and the stack position`.
-- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
-- [ ] **Step 6: Commit** `Reuse each repository's open-PR list for 10 min`.
+- [x] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL on the first test (`listed()` is 3 after three syncs).
+- [x] **Step 3: Implement.** In the stack loop, for each repo: take its hits' numbers; reuse `openLists.get(repo)` when it exists, `clock.now().getTime() - listedAt < OPEN_LIST_TTL_MS` and every hit number is in its `open`. Otherwise call `listOpenPullRequests(repo)`, return the failure on error, and store `{ listedAt: clock.now().getTime(), open }`. Compute `stackPositions(open)` from whichever list was chosen. Update the README invariant.
+- [x] **Step 4: Run** `pnpm --filter @sb/tracking test` and `pnpm --filter @sb/engine test`. Expected: PASS, including the existing `stores every R-004 field and the stack position`.
+- [x] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [x] **Step 6: Commit** `Reuse each repository's open-PR list for 10 min`.
 
 ---
 

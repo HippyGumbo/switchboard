@@ -13,6 +13,7 @@ The Work Tracking context: the PullRequest model that backs the inbox, and the e
 - Missed intermediate changes collapse into one event carrying the latest state (three missed pushes give one `PullRequestPushed`).
 - A sync commits all its PR changes and events in one transaction (spec R-009 decision). This is the deliberate exception to one aggregate per transaction.
 - Only open or recently closed PRs, the ones the inbox shows, drive Jira lookups.
+- A repository's open-PR list, used only for stack positions, is reused for up to 10 min and listed again early when an inbox PR in it is missing from the list, so positions of PRs outside your inbox may be up to 10 min old. The cache is in memory; a failed listing is not cached.
 - `./testing` is for tests only; production code must not import it.
 
 ## Key decisions
