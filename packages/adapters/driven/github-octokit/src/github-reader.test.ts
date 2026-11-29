@@ -234,6 +234,21 @@ describe('createGitHubReader', () => {
     expect(wait).toBeLessThan(65_000)
   })
 
+  it('a primary rate limit waits for x-ratelimit-reset', async () => {
+    const { reader } = github(async () =>
+      json(
+        403,
+        { message: 'API rate limit exceeded' },
+        { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1795000000' }
+      )
+    )
+    const result = await reader.searchInbox()
+    expect(result).toEqual({
+      ok: false,
+      error: { reason: 'rate limited', retryAt: new Date(1795000000 * 1000).toISOString() }
+    })
+  })
+
   it('maps a deleted author to ghost', async () => {
     const { reader } = github()
     const result = await reader.searchInbox()

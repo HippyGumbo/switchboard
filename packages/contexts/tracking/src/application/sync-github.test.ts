@@ -205,6 +205,7 @@ describe('SyncGitHub', () => {
     seed(snapshot(a))
     await expect(sync.run()).resolves.toEqual({ ok: true })
     expect(store.repository.all()).toEqual([])
+    expect(store.events()).toEqual([])
   })
 
   it('a failed query stores nothing', async () => {

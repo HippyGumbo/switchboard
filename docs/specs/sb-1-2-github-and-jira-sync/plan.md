@@ -951,13 +951,13 @@ The behavior exists (`sync-github.ts:91-92`, `github-reader.ts` `retryAtOf`); th
 
 **Interfaces:** none new. Uses the existing `setup()` and `github()` / `json()` helpers in those files.
 
-- [ ] **Step 1: AC-008.4 "without an event".** In `a PR GitHub no longer shows is removed`, after the existing assertions add:
+- [x] **Step 1: AC-008.4 "without an event".** In `a PR GitHub no longer shows is removed`, after the existing assertions add:
 
   ```ts
   expect(store.events()).toEqual([])
   ```
 
-- [ ] **Step 2: AC-009.5 row 2 "reset is T".** Add to `github-reader.test.ts`, next to `a secondary rate limit waits for retry-after, not the primary reset`:
+- [x] **Step 2: AC-009.5 row 2 "reset is T".** Add to `github-reader.test.ts`, next to `a secondary rate limit waits for retry-after, not the primary reset`:
 
   ```ts
   it('a primary rate limit waits for x-ratelimit-reset', async () => {
@@ -976,9 +976,9 @@ The behavior exists (`sync-github.ts:91-92`, `github-reader.ts` `retryAtOf`); th
   })
   ```
 
-- [ ] **Step 3: Run** `pnpm --filter @sb/tracking test -- sync-github` and `pnpm --filter @sb/github-octokit test -- github-reader`. Expected: PASS. On a failure, fix `sync-github.ts` (an event emitted for a `null` read) or `retryAtOf` (reset not taken from `x-ratelimit-reset` when remaining is 0).
-- [ ] **Step 4: Verify the whole change.** Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
-- [ ] **Step 5: Commit** `Pin SB-1.2 v2 criteria AC-008.4 and AC-009.5 in tests`.
+- [x] **Step 3: Run** `pnpm --filter @sb/tracking test -- sync-github` and `pnpm --filter @sb/github-octokit test -- github-reader`. Expected: PASS. On a failure, fix `sync-github.ts` (an event emitted for a `null` read) or `retryAtOf` (reset not taken from `x-ratelimit-reset` when remaining is 0).
+- [x] **Step 4: Verify the whole change.** Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [x] **Step 5: Commit** `Pin SB-1.2 v2 criteria AC-008.4 and AC-009.5 in tests`.
 
 ---
 
