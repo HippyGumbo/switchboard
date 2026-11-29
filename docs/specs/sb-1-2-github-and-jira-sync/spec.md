@@ -1,7 +1,7 @@
 # SB-1.2 GitHub and Jira sync — Spec
 
 - **Status:** Approved
-- **Version:** 3
+- **Version:** 4
 - **Updated:** 2026-11-29
 - **Sources:**
   - [Switchboard: Project Design](https://claude.ai/artifact/3PLRU7pSFm4igfdVx8rUHb) — E1, SB-1.2; Engine components (GitHub sync, Jira lookup); Revised entity model
@@ -129,7 +129,7 @@ Scenario: AC-003.4 Read only
 
 Each sync stores, per PR, its repo, number, title, URL, author login, draft flag, state (open, merged, closed), base and head branch, head SHA, role, CI state, stack position, last activity and the time it was merged or closed.
 
-GitHub exposes no reliable push time, so a PR's push time is the later of its head commit's commit time and its latest force push. Its review time is its latest submitted review; a pending draft review does not count.
+GitHub exposes no reliable push time, so a PR's push time is the later of its head commit's commit time and its latest force push, or the PR's creation time when it has neither. Its review time is its latest submitted review; a pending draft review does not count.
 
 **Acceptance:**
 
@@ -168,6 +168,12 @@ Scenario: AC-004.5 Push time approximates with commit and force-push times
   Then its push time is 10:20
   But with no force push its push time is 10:00
 
+Scenario: AC-004.7 A PR with no commits takes its creation time
+  Given a PR created at 09:00 that has no commits and no force pushes
+  When a sync runs
+  Then its push time is 09:00
+  And the sync succeeds
+
 Scenario: AC-004.6 A pending draft review does not count
   Given a PR with a submitted review at 10:00 and your pending draft review started later
   When a sync runs
@@ -176,7 +182,7 @@ Scenario: AC-004.6 A pending draft review does not count
 
 ### R-005: Stack position
 
-A PR is in a stack when its base branch is the head branch of another open PR in the same repository, or another open PR's base is its head branch. Every open PR in that repository counts, not only those in your inbox. A stacked PR's position is shown as `n of m`.
+A PR is in a stack when its base branch is the head branch of another open PR in the same repository, or another open PR's base is its head branch. Every open PR in that repository counts, not only those in your inbox. A repository's list of open PRs may be up to 10 min old, but it is read again at the next sync once one of your inbox PRs in that repository is missing from it. A stacked PR's position is shown as `n of m`.
 
 **Acceptance:**
 
@@ -202,6 +208,19 @@ Scenario: AC-005.4 Cross-repository bases do not stack
   Given a PR opened from a fork
   When stack positions are computed
   Then only branches in the base repository are followed
+
+Scenario: AC-005.5 The open-PR list is reused for 10 min
+  Given a repository's open PRs were listed at 10:00
+  And every inbox PR in it is in that list
+  When syncs run at 10:01 and at 10:09
+  Then neither lists that repository's open PRs again
+  And a sync at 10:10 or later lists them again
+
+Scenario: AC-005.6 A new inbox PR refreshes the list
+  Given a repository's open PRs were listed at 10:00
+  When a sync at 10:03 finds an inbox PR in that repository that is not in the list
+  Then that sync lists the repository's open PRs again
+  And the PR's stack position comes from the new list
 ```
 
 ### R-006: Domain events from sync
@@ -731,7 +750,7 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - New packages: `@sb/tracking` (`packages/contexts/tracking`), `@sb/github-poller` (`packages/adapters/driving/github-poller`) and `@sb/jira-mcp` (`packages/adapters/driven/jira-mcp`). `github-octokit` gains the `GitHubReader` implementation, and `sqlite` gains the `PullRequestRepository` and Jira cache tables and migrations. Each new package has a README.md and a CLAUDE.md stub.
 - GitHub: github.com only, Octokit GraphQL, using the token from the SB-1.1 login check. Poll interval 60 s.
 - Jira: `claude` (native `claude.exe`, or an npm `claude.cmd` shim on Windows) on PATH, signed in to claude.ai with the Atlassian connector. A lookup times out after 120 s. One lookup at a time.
-- Time values: recently closed 24 h; Jira refresh 24 h; Jira failure retry 15 min.
+- Time values: recently closed 24 h; Jira refresh 24 h; Jira failure retry 15 min; open-PR list for stack positions 10 min.
 - The architecture's dependency rules apply to every new package.
 - Tests follow the architecture's three layers. The `GitHubReader` and `IssueTracker` contract tests run against the in-memory fake and the real adapter: GitHub against recorded GraphQL responses, Jira against recorded `claude -p` output.
 - Done means `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build` and `pnpm test` all pass.
@@ -776,3 +795,7 @@ Scenario: AC-018.3 Renderer boundary unchanged
 - 2026-11-29 (v3): ChangesRequested fires only for a review submitted after the stored latest one, so dismissing the newest review doesn't announce an older one again (AC-006.6). This fixes a validation finding against AC-006.1. (source: validation, user)
 - 2026-11-29 (v3): The request time searches the PR's last 100 review requests and only the teams whose membership the token can read. A team that can't be read doesn't fail the sync (as in AC-009.6), and when no request matches, the time is the sync time (AC-007.4). This replaces the 10-request bound, which the GraphQL cost fix made unnecessary. (source: validation, user)
 - 2026-11-29 (v3): After "gh token rejected", the gh check runs before each following sync. If the check fails or finds another account, the status stays "gh token rejected" until gh is back on the original account or Switchboard restarts, which keeps the footer login, the inbox and the events tied to one identity (AC-009.7). (source: validation, user)
+- 2026-11-29 (v4): A PR with no commits and no force pushes takes its creation time as its push time (AC-004.7). GitHub auto-closes a PR whose head is force-pushed onto its base, leaving no commits, and the reader threw on it, so every later sync failed. (source: validation, user)
+- 2026-11-29 (v4): Each repository's open-PR list for stack positions is reused for up to 10 min, and read again early when an inbox PR in that repository is missing from it (AC-005.5, AC-005.6). Listing every inbox repository every 60 s cost about 30% of the shared 5,000-point hourly GraphQL limit with 15 repositories. Stack positions of PRs outside your inbox may be up to 10 min old. (source: validation, user)
+- 2026-11-29 (v4): Accepted limit: team review requests match only the first 100 organizations and the first 100 teams per organization. (source: validation, user)
+- 2026-11-29 (v4): Accepted limit: PR rows saved before migration 0002 have no stored review time, so after the upgrade dismissing a PR's newest review can announce an older one as ChangesRequested once. (source: validation, user)
