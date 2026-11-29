@@ -391,6 +391,7 @@ describe('engine', () => {
     expect(received[0]).toMatchObject({ type: 'test.leftover', payload: { n: 1 } })
   })
 
+  /** The network goes down after the rejection, so a sync on the old token would say unreachable. */
   it.each([
     ['logged in again as the same account', ok(session), null],
     ['logged out', err('gh not logged in' as const), 'gh token rejected'],
@@ -416,7 +417,6 @@ describe('engine', () => {
     await untilInbox((i) => i.sync.failure === 'gh token rejected')
     let before: string | null = null
     while (before === null) before = await caughtUpAt()
-    // The network is down now too: a sync on the old token would report GitHub unreachable.
     rejected.fail.searchInbox = { reason: 'GitHub unreachable' }
 
     channel.emit({ type: 'resume' })

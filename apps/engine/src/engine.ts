@@ -58,13 +58,14 @@ export interface RunningEngine {
  * reports `ready` to main. Throws if migration fails; resolves `{ ok: false }` on a gh-auth failure
  * without serving.
  */
+// eslint-disable-next-line max-lines-per-function -- composition root: one ordered startup sequence
 export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   mkdirSync(opts.dataDir, { recursive: true })
   const logger = createFileLogger(join(opts.dataDir, 'logs', 'engine.log'))
   const logFailure = (msg: string) => (error: unknown) =>
     logger.error(msg, { error: error instanceof Error ? (error.stack ?? error.message) : error })
 
-  // A previous run's port and token are stale, even if that run crashed before removing them.
+  /** A previous run's port and token are stale, even if that run crashed before removing them. */
   const connectionFile = join(opts.dataDir, 'engine.json')
   rmSync(connectionFile, { force: true })
 
@@ -126,7 +127,7 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   const repository = createPullRequestRepository(db, outbox)
   const cache = createJiraCache(db)
   const inboxChanged = () => api?.broadcast({ type: 'inbox.changed' })
-  // Replaced after a "gh token rejected" sync once the gh check passes again for the same account.
+  /** Replaced after a "gh token rejected" sync once the gh check passes again for the same account. */
   let reader = opts.githubReader(github.value)
   /** True when the reader now has a token for the starting account. */
   const recheckGitHub = async (): Promise<boolean> => {
@@ -161,8 +162,8 @@ export async function startEngine(opts: EngineOptions): Promise<StartResult> {
   })
   const getInbox = createGetInbox({ repository, cache, clock: systemClock })
   const poller = createGitHubPoller({
+    /** The old token is known to be rejected, so without a new one the status stays as it is. */
     sync: async () => {
-      // The old token is known to be rejected, so without a new one the status stays as it is.
       const outcome: SyncOutcome =
         syncGitHub.status().failure === 'gh token rejected' && !(await recheckGitHub())
           ? { ok: false, failure: { reason: 'gh token rejected' } }
