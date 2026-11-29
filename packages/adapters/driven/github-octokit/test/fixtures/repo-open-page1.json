@@ -1,0 +1,20 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 1,
+            "baseRefName": "main",
+            "headRefName": "feat/login",
+            "isCrossRepository": false
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "Y3Vyc29yOnYyOpHOAAAAAQ=="
+        }
+      }
+    }
+  }
+}

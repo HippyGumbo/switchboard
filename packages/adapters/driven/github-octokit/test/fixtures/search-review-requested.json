@@ -1,0 +1,88 @@
+[
+  {
+    "data": {
+      "search": {
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "Y3Vyc29yOjE="
+        },
+        "nodes": []
+      }
+    }
+  },
+  {
+    "data": {
+      "search": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOjI="
+        },
+        "nodes": [
+          {
+            "number": 7,
+            "url": "https://github.com/acme/web/pull/7",
+            "title": "Redesign the settings page",
+            "body": "",
+            "isDraft": false,
+            "state": "OPEN",
+            "isCrossRepository": false,
+            "mergedAt": null,
+            "closedAt": null,
+            "author": {
+              "login": "alice"
+            },
+            "repository": {
+              "nameWithOwner": "acme/web"
+            },
+            "baseRefName": "main",
+            "headRefName": "settings-redesign",
+            "headRefOid": "7777777777777777777777777777777777777777",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "committedDate": "2026-11-01T09:00:00Z",
+                    "statusCheckRollup": {
+                      "state": "PENDING"
+                    }
+                  }
+                }
+              ]
+            },
+            "forcePushes": {
+              "nodes": []
+            },
+            "reviewRequests": {
+              "nodes": [
+                {
+                  "createdAt": "2026-11-01T09:05:00Z"
+                }
+              ]
+            },
+            "reviews": {
+              "nodes": [
+                {
+                  "submittedAt": "2026-11-01T11:00:00Z"
+                }
+              ]
+            },
+            "changesRequested": {
+              "nodes": [
+                {
+                  "id": "PRR_kwDOAAAAAc4AAAAB",
+                  "submittedAt": "2026-11-01T11:00:00Z",
+                  "author": {
+                    "login": "bob"
+                  }
+                }
+              ]
+            },
+            "comments": {
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+]

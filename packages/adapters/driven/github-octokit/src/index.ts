@@ -5,3 +5,4 @@ export {
   type GitHubCheckFailure,
   type GitHubSession
 } from './gh-login'
+export { createGitHubReader } from './github-reader'

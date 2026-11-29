@@ -331,6 +331,9 @@ importers:
       '@sb/kernel':
         specifier: workspace:*
         version: link:../../../kernel
+      '@sb/tracking':
+        specifier: workspace:*
+        version: link:../../../contexts/tracking
     devDependencies:
       '@sb/config':
         specifier: workspace:*
