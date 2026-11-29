@@ -9,11 +9,13 @@
 **Tech Stack:** TypeScript ~6.0, Vitest, zod 4, `@octokit/core` GraphQL, Drizzle + better-sqlite3, Hono, `claude -p` (Claude Code 2.1), React 19, Tailwind CSS v4 (`@tailwindcss/vite`), shadcn/ui, `@tanstack/react-query`, `@tanstack/react-table`, Testing Library + jsdom.
 
 **Spec:** `docs/specs/sb-1-2-github-and-jira-sync/spec.md`
-**Spec version:** 3
+**Spec version:** 4
 
 **Revised for spec v2 (2026-11-29):** Tasks 1 to 14 were built on spec v1 and are complete (drift on HEAD 2d9d908: every criterion Met but AC-008.4). The ten criteria spec v2 added were built in 16a3ee9 and earlier tasks. Task 15 closes the two test gaps drift found; Traceability lists all v2 criteria.
 
 **Revised for spec v3 (2026-11-29):** Tasks 16 to 18 fix the validation blockers at d330406: a dismissed review re-announcing an older one (AC-006.6), the GraphQL cost of `Team.members` and the 10-request window (AC-007.3, AC-007.4), and a rejected gh token that never recovers (AC-009.7).
+
+**Revised for spec v4 (2026-11-29):** AC-004.7 (creation time when a PR has no pushes) was built in 1ccea24 and needs no task. Task 19 adds the per-repository open-PR list cache (AC-005.5, AC-005.6), the remaining validation blocker: every sync still lists every inbox repository's open PRs. The two accepted limits (team matching, pre-0002 review time) are decisions only and need no task.
 
 ## Global Constraints
 
@@ -1092,6 +1094,35 @@ Drop `Team.members` from the PR fragment, because GitHub prices it once per revi
 
 ---
 
+### Task 19: Reuse each repository's open-PR list for 10 min
+
+**Covers:** AC-005.5, AC-005.6 (and the GraphQL cost blocker: listing every inbox repository every 60 s)
+
+Assumptions: the cache lives in memory inside `createSyncGitHub`, so an engine restart lists every repository again; the engine already builds one `SyncGitHub` for its lifetime, so the cache survives across polls (and across Task 18's reader swap). A listing is reused while `now - listedAt < 10 min`, so the sync at exactly 10 min lists again. A failed listing is not cached; the sync fails as today. Entries for repositories that leave the inbox are kept, as they are small and bounded by repositories you touch. No glossary change: "open-PR list" is an implementation detail, not a domain term.
+
+**Files:**
+
+- Modify: `packages/contexts/tracking/src/application/sync-github.ts` (the stack block in `sync()`)
+- Modify: `packages/contexts/tracking/src/application/sync-github.test.ts`
+- Modify: `packages/contexts/tracking/README.md` (invariant: a repository's open-PR list, used only for stack positions, is reused for up to 10 min and listed again early when an inbox PR in it is missing from the list, so positions of PRs outside your inbox may be up to 10 min old)
+
+**Interfaces:**
+
+- Consumes: `GitHubReader.listOpenPullRequests`, `Clock`, `BranchPr`, `stackPositions`; the port is unchanged.
+- Produces: no new exports. Inside `createSyncGitHub`: `const OPEN_LIST_TTL_MS = 10 * 60 * 1000` and `const openLists = new Map<string, { listedAt: number; open: BranchPr[] }>()`.
+
+- [ ] **Step 1: Write the failing tests** in `sync-github.test.ts`, using `setup()`, `setNow`, `snapshot()` and `reader.calls`. Let `T0 = 2026-11-02T10:00:00.000Z` and `listed = () => reader.calls.filter((c) => c.method === 'listOpenPullRequests').length`.
+  - `reuses a repository's open-PR list for 10 min`: hit #1 in `acme/api`, `openByRepo` has #1. Sync at T0, T0+1 min and T0+9 min → `listed()` is 1. Sync at T0+10 min → 2.
+  - `an inbox PR missing from the cached list lists the repository again`: sync at T0 with hit #1 and `openByRepo` `[#1 (main ← feat/1)]`. At T0+3 min add hit #2 (base `feat/1`, head `feat/2`) and set `openByRepo` to `[#1, #2]`; sync → `listed()` is 2 and stored #2 has `stack: { index: 2, size: 2 }`.
+  - `a failed listing is not reused`: at T0 `reader.fail.listOpenPullRequests` is set → sync fails; clear it and sync at T0+1 min → `listed()` is 2 and the sync succeeds.
+- [ ] **Step 2: Run** `pnpm --filter @sb/tracking test -- sync-github`. Expected: FAIL on the first test (`listed()` is 3 after three syncs).
+- [ ] **Step 3: Implement.** In the stack loop, for each repo: take its hits' numbers; reuse `openLists.get(repo)` when it exists, `clock.now().getTime() - listedAt < OPEN_LIST_TTL_MS` and every hit number is in its `open`. Otherwise call `listOpenPullRequests(repo)`, return the failure on error, and store `{ listedAt: clock.now().getTime(), open }`. Compute `stackPositions(open)` from whichever list was chosen. Update the README invariant.
+- [ ] **Step 4: Run** `pnpm --filter @sb/tracking test` and `pnpm --filter @sb/engine test`. Expected: PASS, including the existing `stores every R-004 field and the stack position`.
+- [ ] **Step 5: Verify the whole change.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm test`. Expected: all exit 0.
+- [ ] **Step 6: Commit** `Reuse each repository's open-PR list for 10 min`.
+
+---
+
 ## Traceability
 
 | Requirement | Tasks        | Tests                                                                                                                                                                                                                                                                                                                                                                                |
@@ -1114,10 +1145,13 @@ Drop `Team.members` from the PR fragment, because GitHub prices it once per revi
 | AC-004.4    | 7, 12        | `tracking-store.test.ts::stored PRs and cache entries survive reopening the database`; `engine.test.ts::serves stored PRs before the first sync of a new launch`                                                                                                                                                                                                                     |
 | AC-004.5    | 8            | `github-reader.test.ts::maps push, review and comment times`                                                                                                                                                                                                                                                                                                                         |
 | AC-004.6    | 8            | `github-reader.test.ts::asks only for submitted reviews and passes the viewer login`                                                                                                                                                                                                                                                                                                 |
+| AC-004.7    | (1ccea24)    | `github-reader.test.ts::a PR with no commits or force pushes takes its creation time as the push time`                                                                                                                                                                                                                                                                               |
 | AC-005.1    | 2, 5         | `stack.test.ts::linear stack gives n of 3`; `sync-github.test.ts::stores every R-004 field and the stack position`                                                                                                                                                                                                                                                                   |
 | AC-005.2    | 2            | `stack.test.ts::standalone PR has no position`                                                                                                                                                                                                                                                                                                                                       |
 | AC-005.3    | 2            | `stack.test.ts::branching stack counts from the bottom and the longest chain above`                                                                                                                                                                                                                                                                                                  |
 | AC-005.4    | 2, 8         | `stack.test.ts::a fork's head branch is not followed`; `github-reader.contract.ts::listOpenPullRequests returns every open PR's branches`                                                                                                                                                                                                                                            |
+| AC-005.5    | 19           | `sync-github.test.ts::reuses a repository's open-PR list for 10 min`, `::a failed listing is not reused`                                                                                                                                                                                                                                                                             |
+| AC-005.6    | 19           | `sync-github.test.ts::an inbox PR missing from the cached list lists the repository again`                                                                                                                                                                                                                                                                                           |
 | AC-006.1    | 1, 5         | `pull-request.test.ts::review newly requested emits ReviewRequested at the request time`, `::new head SHA emits PullRequestPushed with both SHAs at the push time`, `::a new changes-requested review emits ChangesRequested`, `::merge or close emits PullRequestClosed at the close time`; `sync-github.test.ts::events are committed in GitHub time order across PRs`             |
 | AC-006.2    | 1            | the three payload tests above in `pull-request.test.ts`                                                                                                                                                                                                                                                                                                                              |
 | AC-006.3    | 1            | `pull-request.test.ts::first sight emits ReviewRequested only when a request is pending`                                                                                                                                                                                                                                                                                             |
