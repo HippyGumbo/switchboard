@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { createApiClient } from '@sb/api-client'
+import { createApiClient, type ApiClient } from '@sb/api-client'
 import type { ConnectionState, Health, SwitchboardBridge } from '@sb/api-contract'
 
 export type EngineView =
   | { kind: 'starting' }
   | { kind: 'waiting' }
   | { kind: 'error'; reason: string }
-  | { kind: 'connected'; health: Health }
+  | { kind: 'connected'; health: Health; client: ApiClient }
   | { kind: 'reconnecting' }
 
 type LiveView = Extract<EngineView, { kind: 'connected' | 'reconnecting' }>
@@ -63,13 +63,13 @@ export function useEngineStatus(
         if (e.type !== 'engine.health') return
         shown = true
         retries = 0
-        show({ kind: 'connected', health: e.health })
+        show({ kind: 'connected', health: e.health, client })
       }, fail)
       client.getHealth().then(
         (health) => {
           if (shown) return
           retries = 0
-          show({ kind: 'connected', health })
+          show({ kind: 'connected', health, client })
         },
         () => {
           if (!shown) fail()

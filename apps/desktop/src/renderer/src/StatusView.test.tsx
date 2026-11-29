@@ -16,6 +16,11 @@ describe('StatusView', () => {
             db: { status: 'ok', schemaVersion: 1 },
             github: { login: 'octocat' },
             lastCatchUpAt: null
+          },
+          client: {
+            getHealth: () => Promise.reject(new Error('unused')),
+            getInbox: () => Promise.reject(new Error('unused')),
+            subscribe: () => () => {}
           }
         }}
         onRetry={() => {}}

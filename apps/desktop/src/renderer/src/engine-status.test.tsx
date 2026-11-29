@@ -32,6 +32,7 @@ function fakeClients(getHealth: () => Promise<Health> = () => Promise.resolve(he
     close: () => void
     unsubscribe: Mock<() => void>
     subscribes: number
+    client?: ApiClient
   }
   const made: Made[] = []
   const makeClient = (conn: { port: number; token: string }): ApiClient => {
@@ -43,7 +44,7 @@ function fakeClients(getHealth: () => Promise<Health> = () => Promise.resolve(he
       subscribes: 0
     }
     made.push(entry)
-    return {
+    const client: ApiClient = {
       getHealth,
       getInbox: () => Promise.reject(new Error('unused')),
       subscribe: (onEvent, onClose) => {
@@ -53,6 +54,8 @@ function fakeClients(getHealth: () => Promise<Health> = () => Promise.resolve(he
         return entry.unsubscribe
       }
     }
+    entry.client = client
+    return client
   }
   return { made, makeClient }
 }
@@ -69,8 +72,18 @@ describe('useEngineStatus', () => {
     const { bridge } = fakeBridge(running(4000, 't1'))
     const { made, makeClient } = fakeClients()
     const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
-    await waitFor(() => expect(result.current).toEqual({ kind: 'connected', health: health(1) }))
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ kind: 'connected', health: health(1) })
+    )
     expect(made.map((m) => m.conn)).toEqual([{ port: 4000, token: 't1' }])
+  })
+
+  it('connected view carries the client it built', async () => {
+    const { bridge } = fakeBridge(running(4000, 't1'))
+    const { made, makeClient } = fakeClients()
+    const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
+    await waitFor(() => expect(result.current.kind).toBe('connected'))
+    expect(result.current).toHaveProperty('client', made[0]!.client)
   })
 
   it('health event updates the view without reload', async () => {
@@ -79,7 +92,7 @@ describe('useEngineStatus', () => {
     const { result } = renderHook(() => useEngineStatus(bridge, makeClient))
     await waitFor(() => expect(result.current.kind).toBe('connected'))
     act(() => made[0]!.emit({ type: 'engine.health', health: health(2) }))
-    expect(result.current).toEqual({ kind: 'connected', health: health(2) })
+    expect(result.current).toMatchObject({ kind: 'connected', health: health(2) })
     expect(made).toHaveLength(1)
   })
 
@@ -138,7 +151,7 @@ describe('useEngineStatus', () => {
     act(() => made[0]!.emit({ type: 'engine.health', health: health(2) }))
     await act(async () => resolveHealth(health(1)))
 
-    expect(result.current).toEqual({ kind: 'connected', health: health(2) })
+    expect(result.current).toMatchObject({ kind: 'connected', health: health(2) })
   })
 
   it('waiting state maps to waiting', async () => {
