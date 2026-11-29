@@ -103,8 +103,17 @@ export function observe(
   now: Date
 ): { pr: PullRequest; events: TrackingEvent[] } {
   const s = obs.snapshot
+  const events = [reviewRequested(stored, obs, now)]
+  if (stored) events.push(pushed(stored, s), changesRequested(stored, s), closed(stored, s, now))
+  return { pr: toPullRequest(obs), events: events.filter(isEvent) }
+}
+
+const isEvent = (e: TrackingEvent | null): e is TrackingEvent => e !== null
+
+function toPullRequest(obs: Observation): PullRequest {
+  const s = obs.snapshot
   const review = s.latestChangesRequested
-  const pr: PullRequest = {
+  return {
     ref: s.ref,
     title: s.title,
     url: s.url,
@@ -124,43 +133,51 @@ export function observe(
     latestChangesRequestedId: review?.reviewId ?? null,
     latestChangesRequestedAt: review?.submittedAt ?? null
   }
+}
 
-  const events: TrackingEvent[] = []
-  if (obs.reviewRequested && !stored?.reviewRequested) {
-    events.push({
-      type: 'ReviewRequested',
-      occurredAt: s.reviewRequestedAt ?? now.toISOString(),
-      payload: { pr: s.ref }
-    })
+function reviewRequested(
+  stored: PullRequest | undefined,
+  obs: Observation,
+  now: Date
+): TrackingEvent | null {
+  if (!obs.reviewRequested || stored?.reviewRequested) return null
+  const s = obs.snapshot
+  return {
+    type: 'ReviewRequested',
+    occurredAt: s.reviewRequestedAt ?? now.toISOString(),
+    payload: { pr: s.ref }
   }
-  if (stored && stored.headSha !== s.headSha) {
-    events.push({
-      type: 'PullRequestPushed',
-      occurredAt: s.lastPushAt,
-      payload: { pr: s.ref, previousSha: stored.headSha, headSha: s.headSha }
-    })
+}
+
+function pushed(stored: PullRequest, s: PullRequestSnapshot): TrackingEvent | null {
+  if (stored.headSha === s.headSha) return null
+  return {
+    type: 'PullRequestPushed',
+    occurredAt: s.lastPushAt,
+    payload: { pr: s.ref, previousSha: stored.headSha, headSha: s.headSha }
   }
-  if (
-    stored &&
-    review &&
-    review.reviewId !== stored.latestChangesRequestedId &&
-    (stored.latestChangesRequestedAt === null ||
-      Date.parse(review.submittedAt) > Date.parse(stored.latestChangesRequestedAt))
-  ) {
-    events.push({
-      type: 'ChangesRequested',
-      occurredAt: review.submittedAt,
-      payload: { pr: s.ref, reviewer: review.reviewer, reviewId: review.reviewId }
-    })
+}
+
+function changesRequested(stored: PullRequest, s: PullRequestSnapshot): TrackingEvent | null {
+  const review = s.latestChangesRequested
+  if (!review || review.reviewId === stored.latestChangesRequestedId) return null
+  const storedAt = stored.latestChangesRequestedAt
+  const isNewer = storedAt === null || Date.parse(review.submittedAt) > Date.parse(storedAt)
+  if (!isNewer) return null
+  return {
+    type: 'ChangesRequested',
+    occurredAt: review.submittedAt,
+    payload: { pr: s.ref, reviewer: review.reviewer, reviewId: review.reviewId }
   }
-  if (stored && stored.state === 'open' && s.state !== 'open') {
-    events.push({
-      type: 'PullRequestClosed',
-      occurredAt: s.closedAt ?? now.toISOString(),
-      payload: { pr: s.ref, merged: s.state === 'merged' }
-    })
+}
+
+function closed(stored: PullRequest, s: PullRequestSnapshot, now: Date): TrackingEvent | null {
+  if (stored.state !== 'open' || s.state === 'open') return null
+  return {
+    type: 'PullRequestClosed',
+    occurredAt: s.closedAt ?? now.toISOString(),
+    payload: { pr: s.ref, merged: s.state === 'merged' }
   }
-  return { pr, events }
 }
 
 export function isRecentlyClosed(pr: PullRequest, now: Date): boolean {

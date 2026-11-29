@@ -1,7 +1,7 @@
-import type { Clock, Logger } from '@sb/kernel'
-import { isLookupDue, recordLookup } from '../domain/jira'
-import { isRecentlyClosed } from '../domain/pull-request'
-import type { IssueTracker } from '../ports/issue-tracker'
+import type { Clock, Logger, Result } from '@sb/kernel'
+import { isLookupDue, recordLookup, type JiraIssue } from '../domain/jira'
+import { isRecentlyClosed, type PullRequest } from '../domain/pull-request'
+import type { IssueLookupFailure, IssueTracker } from '../ports/issue-tracker'
 import type { JiraCache } from '../ports/jira-cache'
 import type { PullRequestRepository } from '../ports/pull-request-repository'
 
@@ -36,27 +36,16 @@ export function createLinkIssues(deps: {
   let worker: Promise<void> | null = null
   let stopped = false
 
+  /** A throwing cache or listener is logged; it never kills the worker or strands a key in pending. */
   async function drain(): Promise<void> {
     while (!stopped && queue.length > 0) {
       const key = queue.shift()!
       try {
         const result = await tracker.lookup(key, controller.signal)
         if (stopped) return
-        if (!result.ok) {
-          const { status, detail } = result.error
-          logger.warn('jira lookup failed', { key, status, detail })
-        }
-        cache.save(
-          recordLookup(
-            cache.get(key),
-            key,
-            result.ok ? result : { ok: false, error: result.error.status },
-            clock.now()
-          )
-        )
+        record({ cache, clock, logger }, key, result)
         onChange()
       } catch (error) {
-        // A throwing cache or listener must not kill the worker or leave the key stuck in pending.
         logger.error('jira lookup could not be recorded', { key, error: String(error) })
       } finally {
         pending.delete(key)
@@ -68,13 +57,7 @@ export function createLinkIssues(deps: {
     queueDue() {
       if (stopped) return
       const now = clock.now()
-      const keys = new Set(
-        repository
-          .all()
-          .filter((pr) => pr.state === 'open' || isRecentlyClosed(pr, now))
-          .flatMap((pr) => (pr.jiraKey ? [pr.jiraKey] : []))
-      )
-      for (const key of keys) {
+      for (const key of shownJiraKeys(repository.all(), now)) {
         if (pending.has(key) || !isLookupDue(cache.get(key), now)) continue
         pending.add(key)
         queue.push(key)
@@ -95,4 +78,25 @@ export function createLinkIssues(deps: {
       await worker
     }
   }
+}
+
+function shownJiraKeys(prs: PullRequest[], now: Date): Set<string> {
+  return new Set(
+    prs
+      .filter((pr) => pr.state === 'open' || isRecentlyClosed(pr, now))
+      .flatMap((pr) => (pr.jiraKey ? [pr.jiraKey] : []))
+  )
+}
+
+function record(
+  deps: { cache: JiraCache; clock: Clock; logger: Logger },
+  key: string,
+  result: Result<JiraIssue, IssueLookupFailure>
+): void {
+  if (!result.ok) {
+    const { status, detail } = result.error
+    deps.logger.warn('jira lookup failed', { key, status, detail })
+  }
+  const outcome = result.ok ? result : { ok: false as const, error: result.error.status }
+  deps.cache.save(recordLookup(deps.cache.get(key), key, outcome, deps.clock.now()))
 }
