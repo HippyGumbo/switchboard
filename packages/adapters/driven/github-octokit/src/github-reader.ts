@@ -20,6 +20,7 @@ fragment Pr on PullRequest {
   url
   title
   body
+  createdAt
   isDraft
   state
   isCrossRepository
@@ -159,6 +160,7 @@ interface PrNode {
   url: string
   title: string
   body: string
+  createdAt: string
   isDraft: boolean
   state: 'OPEN' | 'MERGED' | 'CLOSED'
   isCrossRepository: boolean
@@ -238,7 +240,10 @@ function toSnapshot(pr: PrNode, viewer: Viewer): PullRequestSnapshot {
     isCrossRepository: pr.isCrossRepository,
     headSha: Sha(pr.headRefOid),
     ciState: CI_STATES[commit?.statusCheckRollup?.state ?? ''] ?? 'none',
-    lastPushAt: pushes.reduce((latest, t) => (t > latest ? t : latest)),
+    lastPushAt: pushes.reduce(
+      (latest, t) => (t > latest ? t : latest),
+      pushes[0] ?? iso(pr.createdAt)
+    ),
     lastReviewAt: isoOrNull(pr.reviews.nodes[0]?.submittedAt),
     lastCommentAt: isoOrNull(pr.comments.nodes[0]?.createdAt),
     reviewRequestedAt: viewerRequestedAt(pr, viewer),

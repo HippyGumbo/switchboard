@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { createGitHubReader } from './index'
 
 type Variables = Record<string, unknown>
+type Nodes = { nodes: unknown[] }
 type Respond = (variables: Variables, init?: RequestInit) => Promise<Response>
 
 const fixture = (name: string): unknown =>
@@ -167,6 +168,23 @@ describe('createGitHubReader', () => {
     const merged = await reader.readPullRequest(githubContract.merged.ref)
     expect(merged.ok && merged.value?.lastPushAt).toBe('2026-10-31T12:00:00.000Z')
     expect(merged.ok && merged.value?.closedAt).toBe('2026-10-31T14:00:00.000Z')
+  })
+
+  it('a PR with no commits or force pushes takes its creation time as the push time', async () => {
+    const body = fixture('pr-merged.json') as {
+      data: {
+        repository: {
+          pullRequest: { createdAt: string; commits: Nodes; forcePushes: Nodes }
+        }
+      }
+    }
+    const pr = body.data.repository.pullRequest
+    pr.createdAt = '2026-10-29T07:00:00Z'
+    pr.commits.nodes = []
+    pr.forcePushes.nodes = []
+    const { reader } = github(async () => json(200, body))
+    const result = await reader.readPullRequest(githubContract.merged.ref)
+    expect(result.ok && result.value?.lastPushAt).toBe('2026-10-29T07:00:00.000Z')
   })
 
   it('follows search and repository pagination', async () => {
