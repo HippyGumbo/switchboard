@@ -59,23 +59,37 @@ export function createSyncGitHub(deps: {
 
     const stacks = new Map<string, ReturnType<typeof stackPositions>>()
     for (const repo of new Set(hits.map((hit) => hit.snapshot.ref.repo))) {
-      const numbers = hits
-        .filter((hit) => hit.snapshot.ref.repo === repo)
-        .map((hit) => hit.snapshot.ref.number)
+      const repoHits = hits.filter((hit) => hit.snapshot.ref.repo === repo)
+      const numbers = repoHits.map((hit) => hit.snapshot.ref.number)
       const cached = openLists.get(repo)
       let open: BranchPr[]
+      let listedAt: number
       if (
         cached &&
         clock.now().getTime() - cached.listedAt < OPEN_LIST_TTL_MS &&
         numbers.every((n) => cached.open.some((pr) => pr.number === n))
       ) {
         open = cached.open
+        listedAt = cached.listedAt
       } else {
         const listed = await reader.listOpenPullRequests(repo)
         if (!listed.ok) return { ok: false, failure: listed.error }
         open = listed.value
-        openLists.set(repo, { listedAt: clock.now().getTime(), open })
+        listedAt = clock.now().getTime()
       }
+      const fresh = new Map<number, BranchPr>(
+        repoHits.map(({ snapshot: { ref, baseRef, headRef, isCrossRepository } }) => [
+          ref.number,
+          { number: ref.number, baseRef, headRef, isCrossRepository }
+        ])
+      )
+      const gone = new Set(
+        missing
+          .filter((pr) => pr.ref.repo === repo && read.get(prKey(pr.ref))?.state !== 'open')
+          .map((pr) => pr.ref.number)
+      )
+      open = open.filter((pr) => !gone.has(pr.number)).map((pr) => fresh.get(pr.number) ?? pr)
+      openLists.set(repo, { listedAt, open })
       stacks.set(repo, stackPositions(open))
     }
 

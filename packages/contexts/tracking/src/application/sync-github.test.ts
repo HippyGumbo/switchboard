@@ -341,5 +341,63 @@ describe('SyncGitHub', () => {
       await expect(sync.run()).resolves.toEqual({ ok: true })
       expect(listed()).toBe(2)
     })
+
+    it('a PR this sync reads as merged leaves the cached list', async () => {
+      const { reader, store, sync, setNow, listed } = setupAtT0()
+      const stored = (n: number) => store.repository.all().find((p) => p.ref.number === n)
+      reader.hits = [
+        { snapshot: snapshot(a), membership: { ...none, author: true } },
+        {
+          snapshot: snapshot(b, { baseRef: 'feat/1', headRef: 'feat/2' }),
+          membership: { ...none, author: true }
+        }
+      ]
+      reader.openByRepo.set('acme/api', [pr1, pr2])
+      await sync.run()
+      expect(stored(2)?.stack).toEqual({ index: 2, size: 2 })
+
+      setNow(at(3))
+      reader.hits = [reader.hits[1]!]
+      reader.pullRequests.set(
+        prKey(a),
+        snapshot(a, { state: 'merged', closedAt: at(2).toISOString() })
+      )
+      await sync.run()
+      expect(listed()).toBe(1)
+      expect(stored(1)?.state).toBe('merged')
+      expect(stored(2)?.stack).toBeNull()
+
+      setNow(at(4))
+      await sync.run()
+      expect(listed()).toBe(1)
+      expect(stored(2)?.stack).toBeNull()
+    })
+
+    it('an inbox PR retargeted within 10 min takes its position from the new base', async () => {
+      const { reader, store, sync, setNow, listed } = setupAtT0()
+      const pr3 = { number: 3, baseRef: 'main', headRef: 'feat/3', isCrossRepository: false }
+      const pr4 = { number: 4, baseRef: 'feat/3', headRef: 'feat/4', isCrossRepository: false }
+      const stack = () => store.repository.all().find((p) => p.ref.number === 2)?.stack
+      reader.hits = [
+        {
+          snapshot: snapshot(b, { baseRef: 'feat/1', headRef: 'feat/2' }),
+          membership: { ...none, author: true }
+        }
+      ]
+      reader.openByRepo.set('acme/api', [pr1, pr2, pr3, pr4])
+      await sync.run()
+      expect(stack()).toEqual({ index: 2, size: 2 })
+
+      setNow(at(4))
+      reader.hits = [
+        {
+          snapshot: snapshot(b, { baseRef: 'feat/4', headRef: 'feat/2' }),
+          membership: { ...none, author: true }
+        }
+      ]
+      await sync.run()
+      expect(listed()).toBe(1)
+      expect(stack()).toEqual({ index: 3, size: 3 })
+    })
   })
 })
