@@ -38,6 +38,18 @@ These come from the design and will be enforced by dependency-cruiser:
 - Electron 45 does not download its binary on install; `apps/desktop` runs `install-electron` in `postinstall` for that. Keep it.
 - The renderer runs sandboxed with context isolation; expose anything it needs through the preload.
 
+## Code Simplicity & Complexity Limits
+
+All code is checked by ESLint (`pnpm lint`, the pre-commit hook, and a Claude Code PostToolUse hook in `.claude/settings.json` that lints each edited `.ts`/`.tsx` file): cyclomatic complexity ≤ 10, cognitive complexity ≤ 15, at most 65 lines per function (tests exempt), and no comments inside function bodies. Write code that passes on the first try:
+
+- **Flatten control flow with guard clauses:** Validate inputs and return/throw/continue early. Never wrap the main body of a function in an `if` block.
+- **Cap nesting at 2 levels:** If you need a third level of indentation (`if` inside a `for` inside an `if`), extract the inner block into a named helper function.
+- **Replace branching chains with data:** Use lookup maps, strategy objects, or polymorphism instead of long `if / else if` chains or multi-case `switch` statements.
+- **Name complex conditions:** Extract compound boolean expressions (`a && b || c`) into descriptive helper functions or `const` booleans (e.g., `const isEligibleForDiscount = ...`).
+- **One level of abstraction per function:** Keep orchestration functions high-level; delegate parsing, validation, and formatting to small, focused helpers.
+- **No comments inside function bodies:** Express intent through names. Put a terse `/** */` comment on the function, class or declaration instead. Only lint/TS directives and `TODO`/`FIXME` are allowed inline.
+- **Disable only with a reason:** When splitting would make the code worse (e.g. a composition root), use `// eslint-disable-next-line <rule> -- <reason>`.
+
 ## Documentation
 
 - `docs/architecture.md` is the source of truth for the design; `docs/adr/` records decisions; `docs/glossary.md` defines domain terms.
