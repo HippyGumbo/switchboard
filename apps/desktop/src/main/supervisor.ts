@@ -19,6 +19,19 @@ export const RESTART_LIMIT = 3,
   RESTART_WINDOW_MS = 60_000
 export const CRASH_REASON = 'Engine stopped after repeated crashes'
 
+function killAndWait(h: EngineHandle): Promise<void> {
+  return new Promise((resolve) => {
+    h.onExit(() => resolve())
+    h.kill()
+  })
+}
+
+function stateOf(m: Exclude<EngineToMain, { type: 'gh-auth-failed' }>): ConnectionState {
+  return m.type === 'ready'
+    ? { kind: 'running', port: m.port, token: m.token, login: m.login }
+    : { kind: 'waiting' }
+}
+
 /**
  * Keeps one engine process alive and tracks its connection state: restarts it after a crash
  * unless it crashed more than RESTART_LIMIT times within RESTART_WINDOW_MS, and never restarts
@@ -54,13 +67,8 @@ export function createSupervisor(deps: {
     let authFailure: string | undefined
     setState({ kind: 'starting' })
     h.onMessage((m) => {
-      if (m.type === 'ready') {
-        setState({ kind: 'running', port: m.port, token: m.token, login: m.login })
-      } else if (m.type === 'waiting-for-github') {
-        setState({ kind: 'waiting' })
-      } else {
-        authFailure = m.reason
-      }
+      if (m.type === 'gh-auth-failed') authFailure = m.reason
+      else setState(stateOf(m))
     })
     h.onExit(() => {
       handle = undefined
@@ -89,12 +97,7 @@ export function createSupervisor(deps: {
     },
     stop: () => {
       stopping = true
-      const h = handle
-      if (!h) return Promise.resolve()
-      return new Promise((resolve) => {
-        h.onExit(() => resolve())
-        h.kill()
-      })
+      return handle ? killAndWait(handle) : Promise.resolve()
     },
     get state() {
       return state

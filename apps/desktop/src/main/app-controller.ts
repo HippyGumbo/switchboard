@@ -55,10 +55,10 @@ export function createAppController(deps: ControllerDeps): AppController {
   }
 
   return {
+    /** Registers at login only on the first packaged run, so a later OS opt-out is not undone. */
     init: () => {
       const settings = deps.settings.read()
       startAtLogin = effectiveStartAtLogin(settings, deps.isPackaged)
-      // Register only on the first packaged run, so a later opt-out in the OS is not undone.
       if (deps.isPackaged && settings.startAtLogin === undefined) {
         deps.loginItem.set(startAtLogin)
         deps.settings.write({ ...settings, startAtLogin })

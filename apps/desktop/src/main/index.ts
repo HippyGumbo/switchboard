@@ -33,7 +33,8 @@ function engineEnv(): Record<string, string> {
   )
 }
 
-function start(): void {
+/** The main window, loaded but hidden; `show` before it is ready shows it once it is. */
+function createWindow(): { win: BrowserWindow; show: () => void } {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -58,6 +59,19 @@ function start(): void {
     win.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
+  const show = () => {
+    if (!ready) {
+      showWhenReady = true
+      return
+    }
+    if (win.isMinimized()) win.restore()
+    win.show()
+  }
+  return { win, show }
+}
+
+function start(): void {
+  const { win, show } = createWindow()
   const entry = app.isPackaged
     ? join(app.getAppPath(), 'engine/main.cjs')
     : join(app.getAppPath(), '../engine/dist/main.cjs')
@@ -70,12 +84,7 @@ function start(): void {
   const tray = new Tray(nativeImage.createFromPath(join(app.getAppPath(), 'resources/tray.png')))
   const controller: AppController = createAppController({
     window: {
-      show: () => {
-        if (ready) {
-          if (win.isMinimized()) win.restore()
-          win.show()
-        } else showWhenReady = true
-      },
+      show,
       hide: () => win.hide(),
       focus: () => win.focus()
     },

@@ -1,10 +1,12 @@
-import { Fragment, useMemo, type JSX, type MouseEvent } from 'react'
+import { Fragment, useMemo, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   createColumnHelper,
   createExpandedRowModel,
+  FlexRender,
   rowExpandingFeature,
   tableFeatures,
-  useTable
+  useTable,
+  type Row
 } from '@tanstack/react-table'
 import type { InboxPullRequest } from '@sb/api-contract'
 import { Badge } from '@/components/ui/badge'
@@ -78,6 +80,49 @@ function columnsAt(now: Date) {
   ])
 }
 
+type InboxRowModel = Row<typeof features, InboxPullRequest>
+
+const expandProps = (row: InboxRowModel) => ({
+  tabIndex: 0,
+  'aria-expanded': row.getIsExpanded(),
+  onClick: () => row.toggleExpanded(),
+  onKeyDown: (e: KeyboardEvent) => {
+    if (e.key === 'Enter') row.toggleExpanded()
+  }
+})
+
+/** A PR row, followed by its Jira AC when expanded. */
+function InboxRow({ row, width }: { row: InboxRowModel; width: number }): JSX.Element {
+  const pr = row.original
+  const canExpand = row.getCanExpand()
+  const jira = pr.jira?.status === 'found' ? pr.jira : null
+  return (
+    <>
+      <TableRow
+        className={cn(
+          pr.isDraft && 'opacity-60',
+          pr.state !== 'open' && 'text-muted-foreground',
+          canExpand && 'cursor-pointer'
+        )}
+        {...(canExpand && expandProps(row))}
+      >
+        {row.getAllCells().map((cell) => (
+          <TableCell key={cell.id}>
+            <FlexRender cell={cell} />
+          </TableCell>
+        ))}
+      </TableRow>
+      {row.getIsExpanded() && jira && (
+        <TableRow>
+          <TableCell colSpan={width} className="whitespace-pre-wrap">
+            {jira.acceptanceCriteria ?? 'No acceptance criteria'}
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  )
+}
+
 /** One tab's open rows, then its recently closed rows; a row with a found Jira issue expands to its AC. */
 export function InboxTable(props: {
   open: InboxPullRequest[]
@@ -111,51 +156,18 @@ export function InboxTable(props: {
         ))}
       </TableHeader>
       <TableBody>
-        {table.getRowModel().rows.map((row, i) => {
-          const pr = row.original
-          const canExpand = row.getCanExpand()
-          const expanded = row.getIsExpanded()
-          const jira = pr.jira?.status === 'found' ? pr.jira : null
-          return (
-            <Fragment key={row.id}>
-              {i === open.length && (
-                <TableRow>
-                  <TableCell colSpan={width} className="font-medium text-muted-foreground">
-                    Recently closed
-                  </TableCell>
-                </TableRow>
-              )}
-              <TableRow
-                className={cn(
-                  pr.isDraft && 'opacity-60',
-                  pr.state !== 'open' && 'text-muted-foreground',
-                  canExpand && 'cursor-pointer'
-                )}
-                {...(canExpand && {
-                  tabIndex: 0,
-                  'aria-expanded': expanded,
-                  onClick: () => row.toggleExpanded(),
-                  onKeyDown: (e) => {
-                    if (e.key === 'Enter') row.toggleExpanded()
-                  }
-                })}
-              >
-                {row.getAllCells().map((cell) => (
-                  <TableCell key={cell.id}>
-                    <table.FlexRender cell={cell} />
-                  </TableCell>
-                ))}
+        {table.getRowModel().rows.map((row, i) => (
+          <Fragment key={row.id}>
+            {i === open.length && (
+              <TableRow>
+                <TableCell colSpan={width} className="font-medium text-muted-foreground">
+                  Recently closed
+                </TableCell>
               </TableRow>
-              {expanded && jira && (
-                <TableRow>
-                  <TableCell colSpan={width} className="whitespace-pre-wrap">
-                    {jira.acceptanceCriteria ?? 'No acceptance criteria'}
-                  </TableCell>
-                </TableRow>
-              )}
-            </Fragment>
-          )
-        })}
+            )}
+            <InboxRow row={row} width={width} />
+          </Fragment>
+        ))}
       </TableBody>
     </Table>
   )

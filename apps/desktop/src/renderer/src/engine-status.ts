@@ -41,49 +41,56 @@ export function useEngineStatus(
   useEffect(() => {
     if (port === undefined || token === undefined) return
     const client = makeClient({ port, token })
-    let closed = false
-    let retries = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let unsubscribe = () => {}
-    const show = (view: LiveView) => {
-      if (!closed) setLive({ key, view })
-    }
-    const connect = () => {
-      let failed = false
-      // Once an event or a failure is shown, this attempt's initial health result is stale.
-      let shown = false
-      const fail = () => {
-        if (closed || failed) return
-        failed = shown = true
-        unsubscribe()
-        show({ kind: 'reconnecting' })
-        timer = setTimeout(connect, Math.min(1_000 * 2 ** retries++, 30_000))
-      }
-      unsubscribe = client.subscribe((e) => {
-        if (e.type !== 'engine.health') return
-        shown = true
-        retries = 0
-        show({ kind: 'connected', health: e.health, client })
-      }, fail)
-      client.getHealth().then(
-        (health) => {
-          if (shown) return
-          retries = 0
-          show({ kind: 'connected', health, client })
-        },
-        () => {
-          if (!shown) fail()
-        }
-      )
-    }
-    connect()
-    return () => {
-      closed = true
-      clearTimeout(timer)
-      unsubscribe()
-    }
+    return followHealth(client, (view) => setLive({ key, view }))
   }, [port, token, key, makeClient])
 
   if (state.kind !== 'running') return state
   return live?.key === key ? live.view : { kind: 'starting' }
+}
+
+/**
+ * Shows the engine's health from its events, reconnecting with backoff after a failure. Once an
+ * event or a failure is shown, an attempt's initial health result is stale. Returns the cleanup.
+ */
+function followHealth(client: ApiClient, setView: (view: LiveView) => void): () => void {
+  let closed = false
+  let retries = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let unsubscribe = () => {}
+  const show = (view: LiveView) => {
+    if (!closed) setView(view)
+  }
+  const connect = () => {
+    let failed = false
+    let shown = false
+    const fail = () => {
+      if (closed || failed) return
+      failed = shown = true
+      unsubscribe()
+      show({ kind: 'reconnecting' })
+      timer = setTimeout(connect, Math.min(1_000 * 2 ** retries++, 30_000))
+    }
+    unsubscribe = client.subscribe((e) => {
+      if (e.type !== 'engine.health') return
+      shown = true
+      retries = 0
+      show({ kind: 'connected', health: e.health, client })
+    }, fail)
+    client.getHealth().then(
+      (health) => {
+        if (shown) return
+        retries = 0
+        show({ kind: 'connected', health, client })
+      },
+      () => {
+        if (!shown) fail()
+      }
+    )
+  }
+  connect()
+  return () => {
+    closed = true
+    clearTimeout(timer)
+    unsubscribe()
+  }
 }
